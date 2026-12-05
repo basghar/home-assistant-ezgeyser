@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Gas load shedding, from the geyser's `gas` and `lsMin` readings: **Gas load shedding** (on while the geyser waits
+  10 minutes to retry gas after a failed ignition), **Gas retry** (when it tries next), and two running totals that
+  survive restarts and keep long-term statistics, **Gas failed ignitions** and **Gas load shedding time** (minutes).
+  They change only when a failure is seen or a wait ends, so they add a few history rows per failure.
 - Heating modes, as in the Android app: **Next scheduled event** gains a `heating_mode` attribute, the schedule's
   source and switch-over as one choice: `gas_only`, `gas_backup`, `electric_only`, `electric_backup` or `hybrid`, and
   `null` for an unknown source. A schedule that leaves switch-over out reads as off. `source`, `source_code` and

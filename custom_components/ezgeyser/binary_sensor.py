@@ -1,4 +1,4 @@
-"""Sensor-validity, heating, cloud-link and device-clock flags, from `/quickStatus`.
+"""Sensor-validity, heating, gas load-shedding, cloud-link and device-clock flags, from `/quickStatus`.
 
 The states are what the firmware reports. Only idle values have been captured, so the polarity of the flags while
 heating is unverified, and none of them is a safety signal: never read a burner flag as flame confirmation.
@@ -49,6 +49,10 @@ BINARY_SENSORS: tuple[EzGeyserBinarySensorDescription, ...] = (
     ),
     EzGeyserBinarySensorDescription(
         key="heating_vacation_mode", translation_key="heating_vacation_mode", value_fn=lambda c: c.data.vacation
+    ),
+    # On while the geyser waits to retry gas after a failed ignition (see `load_shedding.py`).
+    EzGeyserBinarySensorDescription(
+        key="gas_load_shedding", translation_key="gas_load_shedding", value_fn=lambda c: c.load_shedding.waiting
     ),
     EzGeyserBinarySensorDescription(
         key="network_cloud_connection",

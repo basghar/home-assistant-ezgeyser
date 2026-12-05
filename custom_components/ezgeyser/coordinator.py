@@ -19,6 +19,7 @@ from .const import (
     POLL_INTERVAL,
     TOLERATED_FAILURES,
 )
+from .load_shedding import LoadSheddingTracker
 from .schedule import NextEvent, clock_off, next_event, parse_schedules
 from .smoothing import TemperatureFilter, WifiRssiFilter
 
@@ -56,6 +57,8 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self.temperatures: dict[str, float | None] = dict.fromkeys(self._filters)
         self._rssi_filter = WifiRssiFilter()
         self.wifi_rssi: int | None = None
+        # Failed ignitions and the waits after them, counted from every reading.
+        self.load_shedding = LoadSheddingTracker()
 
     @override
     async def _async_setup(self) -> None:
@@ -90,6 +93,7 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self.next_event = next_event(self.schedules, status.clock, now) if self.schedules is not None else None
         at = time.monotonic()
         self.wifi_rssi = self._rssi_filter.update(status.rssi, at)
+        self.load_shedding.update(status.gas, status.ls_min, at, utcnow())
         for key, reading in (
             ("temperature_top", status.top if status.top_ok else None),
             ("temperature_bottom", status.bottom if status.bottom_ok else None),

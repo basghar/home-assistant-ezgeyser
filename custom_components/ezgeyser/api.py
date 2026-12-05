@@ -63,6 +63,9 @@ class QuickStatus:
     rssi: int | None = None
     cloud: bool | None = None
     remaining: int | None = None
+    # 0 while the geyser waits to retry gas after a failed ignition, and the minutes left of that wait (`lsMin`).
+    gas: bool | None = None
+    ls_min: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +189,8 @@ def parse_quick_status(body: bytes) -> QuickStatus:
         rssi=rssi if rssi is not None and rssi < 0 else None,
         cloud=_optional_flag(raw, "mqtt"),
         remaining=_optional_integer(raw, "remaining"),
+        gas=_optional_flag(raw, "gas"),
+        ls_min=_optional_integer(raw, "lsMin"),
     )
 
 

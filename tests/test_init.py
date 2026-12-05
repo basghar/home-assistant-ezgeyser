@@ -7,12 +7,16 @@ from custom_components.ezgeyser.schedule import NextEvent
 from custom_components.ezgeyser.sensor import NEXT_EVENT_ATTRIBUTES, heating_mode, wifi_level
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -34,6 +38,10 @@ ENTITY_IDS = {
     "binary_sensor.kitchen_heating_boost_mode": STATE_OFF,
     "binary_sensor.kitchen_heating_vacation_mode": STATE_OFF,
     "sensor.kitchen_timer_remaining": "0",
+    "binary_sensor.kitchen_gas_load_shedding": STATE_OFF,
+    "sensor.kitchen_gas_failed_ignitions": "0",
+    "sensor.kitchen_gas_load_shedding_time": "0.0",
+    "sensor.kitchen_gas_retry": STATE_UNKNOWN,
     "sensor.kitchen_network_wi_fi_signal": "fair",
     "binary_sensor.kitchen_network_cloud_connection": STATE_ON,
     # The captured clock is from 2026-11-10, so it is off against the time the tests run at.
@@ -93,7 +101,7 @@ async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: fl
     await hass.async_block_till_done()
 
 
-async def test_setup_creates_one_named_device_with_twenty_prefixed_entities(
+async def test_setup_creates_one_named_device_with_twenty_four_prefixed_entities(
     hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker
 ) -> None:
     await _setup(hass, entry)
@@ -463,3 +471,82 @@ async def test_a_failed_or_unreadable_schedules_read_keeps_the_last_schedules(
     _answer(geyser, _status(now=_device_now(after=60)), schedules=b"[]")
     await _tick(hass, freezer, 60)
     assert hass.states.get(event).state == STATE_UNKNOWN
+
+
+LOAD_SHEDDING_ENTITY_IDS = (
+    "binary_sensor.kitchen_gas_load_shedding",
+    "sensor.kitchen_gas_failed_ignitions",
+    "sensor.kitchen_gas_load_shedding_time",
+    "sensor.kitchen_gas_retry",
+)
+
+
+async def _wait(hass: HomeAssistant, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory) -> None:
+    """A whole 10-minute wait after a failed ignition, read every second."""
+    for second in range(600):
+        _answer(geyser, _status(gas=0, lsMin=-(-(600 - second) // 60)))
+        await _tick(hass, freezer)
+
+
+async def test_load_shedding_counts_failures_and_time_with_few_history_rows(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    await _setup(hass, entry)
+    changes: dict[str, list[str]] = {entity_id: [] for entity_id in LOAD_SHEDDING_ENTITY_IDS}
+
+    def record(event: Event[EventStateChangedData]) -> None:
+        new_state = event.data["new_state"]
+        if event.data["entity_id"] in changes and new_state is not None:
+            changes[event.data["entity_id"]].append(new_state.state)
+
+    hass.bus.async_listen("state_changed", record)
+    time = hass.states.get("sensor.kitchen_gas_load_shedding_time")
+    assert (time.attributes["unit_of_measurement"], time.attributes["state_class"]) == ("min", "total_increasing")
+    assert hass.states.get("sensor.kitchen_gas_failed_ignitions").attributes["state_class"] == "total_increasing"
+
+    await _wait(hass, geyser, freezer)
+    retry = changes["sensor.kitchen_gas_retry"][0]
+    # The retry fails: gas is 1 for one reading, then the next wait.
+    _answer(geyser, _status(gas=1, lsMin=0))
+    await _tick(hass, freezer)
+    await _wait(hass, geyser, freezer)
+    _answer(geyser, _status(gas=1, lsMin=0))
+    await _tick(hass, freezer)
+
+    assert dt_util.parse_datetime(retry) is not None
+    # 1,202 readings, but only a few rows each: the totals change once per failure and once per wait.
+    assert changes == {
+        "binary_sensor.kitchen_gas_load_shedding": [STATE_ON, STATE_OFF, STATE_ON, STATE_OFF],
+        "sensor.kitchen_gas_failed_ignitions": ["1", "2"],
+        "sensor.kitchen_gas_load_shedding_time": ["10.0", "20.0"],
+        "sensor.kitchen_gas_retry": [retry, STATE_UNKNOWN, changes["sensor.kitchen_gas_retry"][2], STATE_UNKNOWN],
+    }
+
+
+async def test_load_shedding_totals_continue_from_their_restored_values(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("sensor.kitchen_gas_failed_ignitions", "4"),
+                {"native_value": 4, "native_unit_of_measurement": None},
+            ),
+            (
+                State("sensor.kitchen_gas_load_shedding_time", "45.5"),
+                {"native_value": 45.5, "native_unit_of_measurement": "min"},
+            ),
+        ],
+    )
+    await _setup(hass, entry)
+    assert hass.states.get("sensor.kitchen_gas_failed_ignitions").state == "4"
+    assert hass.states.get("sensor.kitchen_gas_load_shedding_time").state == "45.5"
+
+    _answer(geyser, _status(gas=0, lsMin=10))
+    await _tick(hass, freezer, 1)
+    _answer(geyser, _status(gas=1, lsMin=0))
+    await _tick(hass, freezer, 1)
+
+    assert hass.states.get("sensor.kitchen_gas_failed_ignitions").state == "5"
+    assert hass.states.get("sensor.kitchen_gas_load_shedding_time").state == "45.5"

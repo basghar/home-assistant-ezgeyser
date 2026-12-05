@@ -34,16 +34,17 @@ def test_parse_quick_status_reads_the_captured_fixture() -> None:
     assert (status.burner1, status.burner2, status.element1, status.element2) == (False,) * 4
     assert (status.source, status.boost) == (1, False)
     assert (status.rssi, status.cloud, status.remaining, status.clock) == (-64, True, 0, 1794329436)
+    assert (status.gas, status.ls_min) == (True, 0)
 
 
 def test_parse_quick_status_without_the_optional_fields_reads_the_rest() -> None:
     raw = json.loads(QUICK_STATUS)
-    for field in ("rssi", "mqtt", "remaining"):
+    for field in ("rssi", "mqtt", "remaining", "gas", "lsMin"):
         del raw[field]
 
     status = parse_quick_status(json.dumps(raw).encode())
 
-    assert (status.rssi, status.cloud, status.remaining) == (None, None, None)
+    assert (status.rssi, status.cloud, status.remaining, status.gas, status.ls_min) == (None,) * 5
     assert status.top == 43.1
 
 
@@ -67,6 +68,8 @@ def test_parse_quick_status_reads_a_non_negative_rssi_as_no_reading(rssi: int) -
         ("mqtt", True),
         ("remaining", "25"),
         ("remaining", False),
+        ("gas", 2),
+        ("lsMin", "10"),
     ],
 )
 def test_parse_quick_status_value_of_the_wrong_kind_is_refused(field: str, value: Any) -> None:

@@ -110,6 +110,15 @@
       "timer_remaining": {
         "name": "Timer remaining"
       },
+      "gas_failed_ignitions": {
+        "name": "Gas failed ignitions"
+      },
+      "gas_load_shedding_time": {
+        "name": "Gas load shedding time"
+      },
+      "gas_retry": {
+        "name": "Gas retry"
+      },
       "next_scheduled_event": {
         "name": "Next scheduled event",
         "state_attributes": {
@@ -219,6 +228,13 @@
       },
       "heating_vacation_mode": {
         "name": "Heating vacation mode",
+        "state": {
+          "on": "Active",
+          "off": "Inactive"
+        }
+      },
+      "gas_load_shedding": {
+        "name": "Gas load shedding",
         "state": {
           "on": "Active",
           "off": "Inactive"

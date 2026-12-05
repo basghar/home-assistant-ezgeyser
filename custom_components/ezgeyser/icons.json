@@ -19,6 +19,15 @@
       },
       "timer_remaining": {
         "default": "mdi:timer-sand"
+      },
+      "gas_failed_ignitions": {
+        "default": "mdi:fire-alert"
+      },
+      "gas_load_shedding_time": {
+        "default": "mdi:timer-alert-outline"
+      },
+      "gas_retry": {
+        "default": "mdi:restart"
       }
     },
     "binary_sensor": {
@@ -45,6 +54,12 @@
       },
       "heating_vacation_mode": {
         "default": "mdi:beach"
+      },
+      "gas_load_shedding": {
+        "default": "mdi:fire",
+        "state": {
+          "on": "mdi:fire-off"
+        }
       },
       "network_cloud_connection": {
         "default": "mdi:cloud-check-outline",

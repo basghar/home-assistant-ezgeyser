@@ -93,6 +93,10 @@ For a geyser named **Kitchen**:
 | `binary_sensor.kitchen_heating_boost_mode` | **Active** / **Inactive**: boost mode. |
 | `binary_sensor.kitchen_heating_vacation_mode` | **Active** / **Inactive**: vacation mode. |
 | `sensor.kitchen_timer_remaining` | Whole minutes left on the running timer (at least 1 while any time is left), shown without a unit. 0 when no timer runs. |
+| `binary_sensor.kitchen_gas_load_shedding` | **Active** / **Inactive**: whether the geyser is waiting to retry gas after a failed ignition; see [Gas load shedding](#gas-load-shedding). |
+| `sensor.kitchen_gas_retry` | When the geyser will next try gas; unknown while it is not waiting. |
+| `sensor.kitchen_gas_failed_ignitions` | Failed ignitions counted so far. |
+| `sensor.kitchen_gas_load_shedding_time` | Minutes spent waiting to retry gas so far. |
 | `sensor.kitchen_next_scheduled_event` | When the next enabled schedule starts: see [Next scheduled event](#next-scheduled-event). |
 | `sensor.kitchen_network_wi_fi_signal` | **Excellent** (−50 dBm or stronger), **Good** (to −60), **Fair** (to −70), **Weak** (to −80) or **Very weak**. |
 | `binary_sensor.kitchen_network_cloud_connection` | **Connected** / **Disconnected**: the geyser's link to the ezGeyser cloud, which the official app uses. |
@@ -106,7 +110,7 @@ heating source is `gas`, `electric`, `hybrid` or `unknown`, and the Wi-Fi signal
 `weak` or `very_weak`. The geyser codes Gas as 1, Electric as 2 and Both together as 3 (state `hybrid`); any other code shows as
 Unknown, with its raw value in the `source_code` attribute.
 
-The `temperature_`, `heating_`, `timer_`, `network_` and `device_` parts group the entities by kind. If you rename the
+The `temperature_`, `heating_`, `timer_`, `gas_`, `network_` and `device_` parts group the entities by kind. If you rename the
 device later (**Settings > Devices**), Home Assistant offers to rename its entity IDs to match.
 
 **Top** and **bottom** are the geyser's own names for its two sensors; which probe sits where in the tank is not
@@ -256,6 +260,19 @@ The separate **Network Wi-Fi RSSI** sensor is disabled by default. If enabled, i
 from flipping between adjacent steps: a value of −65 stays there through −62, then changes to −60 at −61. These
 rounded values are what history records. After 30 seconds without a reading, the rounding starts over. The level
 sensor still uses the original signal thresholds.
+
+### Gas load shedding
+
+After an ignition fails, the geyser closes the gas valve and waits 10 minutes before trying again; its firmware calls
+this load shedding. A failed retry starts the next wait, and each counts as one failed ignition. The geyser reports
+only whether it is waiting, so the integration counts from its readings: it never sees a failed attempt to open the
+valve, and setting the target to 0 or cancelling the timer also ends a wait.
+
+- **Few history rows:** the failure count changes once per failure, the time once per wait as it ends, and **Gas
+  retry** is set once per wait instead of counting down: about six rows per wait across the four entities.
+- **Totals** carry on across restarts and keep their long-term statistics, so a statistics graph card shows them per
+  day, week or month. Only time Home Assistant saw counts. A failure while it was not reading counts if the geyser is
+  still waiting when reading resumes; at startup, only a wait in its first minute counts as a failure.
 
 ### Next scheduled event
 

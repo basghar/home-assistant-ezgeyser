@@ -1,20 +1,24 @@
-"""Temperature, heating-source, Wi-Fi and timer sensors, from `/quickStatus`.
+"""Temperature, heating-source, gas load-shedding, Wi-Fi and timer sensors, from `/quickStatus`.
 
 The tank temperatures are smoothed (see `smoothing.py`); the raw readings are separate sensors, disabled by default.
+The gas load-shedding totals are kept across restarts and change only when a failure or a wait ends (see
+`load_shedding.py`).
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final, override
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory, UnitOfTemperature
+from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -23,6 +27,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .api import QuickStatus
 from .coordinator import EzGeyserConfigEntry, EzGeyserCoordinator
 from .entity import EzGeyserEntity
+from .load_shedding import LoadSheddingTracker
 
 PARALLEL_UPDATES = 0
 
@@ -87,7 +92,7 @@ def wifi_level(rssi: int | None) -> str | None:
 
 @dataclass(frozen=True, kw_only=True)
 class EzGeyserSensorDescription(SensorEntityDescription):
-    value_fn: Callable[[EzGeyserCoordinator], StateType]
+    value_fn: Callable[[EzGeyserCoordinator], StateType | datetime]
     attributes_fn: Callable[[QuickStatus], dict[str, Any]] | None = None
 
 
@@ -155,6 +160,42 @@ SENSORS: tuple[EzGeyserSensorDescription, ...] = (
         translation_key="timer_remaining",
         value_fn=lambda coordinator: coordinator.data.remaining,
     ),
+    # Set once when a wait starts, so it records two history rows a wait instead of one a minute.
+    EzGeyserSensorDescription(
+        key="gas_retry",
+        translation_key="gas_retry",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda coordinator: coordinator.load_shedding.retry_at,
+    ),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class EzGeyserTotalDescription(SensorEntityDescription):
+    """A running total: the value restored at startup plus what the tracker has counted since."""
+
+    total_fn: Callable[[LoadSheddingTracker], float]
+    # Decimal places of the state; None for a whole number.
+    digits: int | None = None
+
+
+TOTALS: tuple[EzGeyserTotalDescription, ...] = (
+    EzGeyserTotalDescription(
+        key="gas_failed_ignitions",
+        translation_key="gas_failed_ignitions",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        total_fn=lambda tracker: tracker.failures,
+    ),
+    EzGeyserTotalDescription(
+        key="gas_load_shedding_time",
+        translation_key="gas_load_shedding_time",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        total_fn=lambda tracker: tracker.seconds / 60,
+        digits=1,
+    ),
 )
 
 
@@ -165,7 +206,11 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     async_add_entities(
-        [*(EzGeyserSensor(coordinator, description) for description in SENSORS), NextEventSensor(coordinator)]
+        [
+            *(EzGeyserSensor(coordinator, description) for description in SENSORS),
+            *(EzGeyserTotalSensor(coordinator, description) for description in TOTALS),
+            NextEventSensor(coordinator),
+        ]
     )
 
 
@@ -220,7 +265,7 @@ class EzGeyserSensor(EzGeyserEntity, SensorEntity):
 
     @property
     @override
-    def native_value(self) -> StateType:
+    def native_value(self) -> StateType | datetime:
         return self.entity_description.value_fn(self.coordinator)
 
     @property
@@ -228,3 +273,28 @@ class EzGeyserSensor(EzGeyserEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         attributes_fn = self.entity_description.attributes_fn
         return attributes_fn(self.coordinator.data) if attributes_fn else None
+
+
+class EzGeyserTotalSensor(EzGeyserEntity, RestoreSensor):
+    """Counts on from its last state, so a restart or reload loses only what happened while nothing was reading."""
+
+    entity_description: EzGeyserTotalDescription
+
+    def __init__(self, coordinator: EzGeyserCoordinator, description: EzGeyserTotalDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        self._restored = 0.0
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        value = last.native_value if last else None
+        if isinstance(value, int | float | Decimal) and not isinstance(value, bool) and value >= 0:
+            self._restored = float(value)
+
+    @property
+    @override
+    def native_value(self) -> float:
+        description = self.entity_description
+        return round(self._restored + description.total_fn(self.coordinator.load_shedding), description.digits)
