@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-05)
 
 - Card: gas load shedding, as designed with the Android app. The badge says **Load shedding** with a struck-through
   flame, or counts it among the issues, and the status chip strikes its flame: amber with the minutes to the retry
@@ -29,8 +29,6 @@
   line on what it does. The option is now **Show heating mode in schedule details** (still `show_heat_source`).
 - Card: the **Mode** pill shows the bolt for electric and both icons for Both together, without the arrow, since the live
   source is never a mode.
-- Update the README screenshots and their descriptions. Every scene is now a state the geyser can be in: no heating in
-  vacation mode, elements only on electric or Both together, and Boost only with both elements on.
 - Card: remove the ⓘ button from the header. The main reading opens the same details, so the box-and-gear device page
   action is now the only one after the badge.
 - **Next scheduled event** follows a running timer. The geyser applies no schedule while a timer runs, so the event is
