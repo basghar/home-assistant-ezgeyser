@@ -18,7 +18,8 @@
   line on what it does. The option is now **Show heating mode in schedule details** (still `show_heat_source`).
 - Card: the **Mode** pill shows the bolt for electric and both icons for Both together, without the arrow, since the live
   source is never a mode.
-- Update the README screenshots and their descriptions.
+- Update the README screenshots and their descriptions. Every scene is now a state the geyser can be in: no heating in
+  vacation mode, elements only on electric or Both together, and Boost only with both elements on.
 - Card: remove the ⓘ button from the header. The main reading opens the same details, so the box-and-gear device page
   action is now the only one after the badge.
 
@@ -85,7 +86,8 @@
 - Card: in a narrow card the mode pill loses its word first, then the timer's text is left out, then the state text is
   shortened. Cards narrower than about 260 px move the Wi-Fi and cloud icons to a second footer line, and narrower than
   about 185 px the mode pill too, so the footer no longer overlaps and **Unknown** always shows in full.
-- Update the README screenshots and their descriptions.
+- Update the README screenshots and their descriptions. Every scene is now a state the geyser can be in: no heating in
+  vacation mode, elements only on electric or Both together, and Boost only with both elements on.
 
 ## 0.6.3 (2026-11-12)
 

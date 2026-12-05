@@ -12,7 +12,7 @@ status. It only reads: it never changes anything on the geyser, and it never tal
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-dark.png">
-  <img alt="Four ezGeyser overview cards on a Home Assistant dashboard: idle with all OK, heating on gas with Boost, idle in vacation mode with no schedule, and a top sensor fault with weak Wi-Fi and the cloud offline. Each shows its target, or Target not set, and its next scheduled event on the right, and Heating or Idle in the footer" src="assets/screenshots/dashboard-light.png" width="744">
+  <img alt="Four ezGeyser overview cards on a Home Assistant dashboard: idle with all OK, heating on gas, idle in vacation mode with no schedule, and heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline. Each shows its target, or Target not set, and its next scheduled event on the right, and Heating or Idle in the footer" src="assets/screenshots/dashboard-light.png" width="744">
 </picture>
 
 <sub>The bundled dashboard card, with simulated readings. More in [Screenshots](#screenshots).</sub>
@@ -127,9 +127,9 @@ The real card with **simulated readings**; the geysers and values are made up.
 
 | | |
 |---|---|
-| ![Upstairs idle on gas: 39.5 °C top, 35.1 °C bottom, target not set, next event 9:30 PM to 55°, Wi-Fi Good](assets/screenshots/idle.png) | ![Kitchen heating on gas with Boost, dark theme](assets/screenshots/gas-heating.png) |
+| ![Upstairs idle on gas: 39.5 °C top, 35.1 °C bottom, target not set, next event 9:30 PM to 55°, Wi-Fi Good](assets/screenshots/idle.png) | ![Kitchen heating on gas, dark theme](assets/screenshots/gas-heating.png) |
 | **Idle** | **Heating on gas**, dark theme |
-| ![Laundry heating on both electric elements, in vacation mode](assets/screenshots/electric-heating.png) | ![Guest Bathroom with a top sensor fault, weak Wi-Fi and the cloud offline, dark theme](assets/screenshots/sensor-fault.png) |
+| ![Laundry heating on both electric elements with Boost](assets/screenshots/electric-heating.png) | ![Guest Bathroom heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline, dark theme](assets/screenshots/sensor-fault.png) |
 | **Heating on the elements** | **Three issues**, dark theme |
 | ![Garage unreachable, with muted last known values](assets/screenshots/unreachable.png) | ![Next scheduled event details: today 9:30 PM, target 55 °C, heating mode Gas + backup, weekdays](assets/screenshots/details.png) |
 | **Unreachable** | **Next event details** |
@@ -137,7 +137,7 @@ The real card with **simulated readings**; the geysers and values are made up.
 Cards narrower than about 295 px stack their readings, as in the Android app, so cards side by side stay the same
 height:
 
-![Three narrow cards: Kitchen heating on gas with Boost, Laundry on both elements in vacation mode, Rooftop on one burner side](assets/screenshots/narrow.png)
+![Three narrow cards: Kitchen heating on gas, Laundry on both elements with Boost, Rooftop on one burner side](assets/screenshots/narrow.png)
 
 To regenerate them, run `assets/screenshots/capture.sh` (needs Google Chrome).
 

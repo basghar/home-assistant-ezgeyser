@@ -19,8 +19,11 @@ import { scheduleView } from '../../custom_components/ezgeyser/www/card/schedule
 import { STYLE } from '../../custom_components/ezgeyser/www/card/styles.js';
 import { details } from '../../custom_components/ezgeyser/www/card/templates/details.js';
 
-// Every reading below is made up. Heating states have not been captured from a real geyser. Event times are local
-// (capture.sh renders in Asia/Karachi) and relative to today, so "+1" stays right whenever this runs. The dashboard
+// Every reading below is made up. Heating states have not been captured from a real geyser, but each scene is one the
+// firmware can produce: gas heats only in source 1 or 3 and the elements only in 2 or 3, element 2 runs only with
+// element 1 and Boost, vacation stops all heating (a timer would override it, but no entity shows a timer), an unknown
+// source code heats nothing, and a geyser with heat demand (bottom more than 5 °C under target) heats. Event times are
+// local (capture.sh renders in Asia/Karachi) and relative to today, so "+1" stays right whenever this runs. The dashboard
 // scenes are the owner's four mockup scenarios (Dashboard card update 2); Ground Floor Bathroom has no schedule.
 function at(days, hours, minutes = 0) {
   const date = new Date();
@@ -36,27 +39,31 @@ const ONE_ELEMENT = {element_count:1};
 const GEYSERS = {
   upstairs: {name:'Upstairs', values:{top:'39.5', bottom:'35.1', target:'0', next_event:at(0, 21, 30)},
     event:event(55, {heating_mode:'gas_backup', switch_over:true, repeat_days:WEEKDAYS}), config:ONE_ELEMENT},
-  kitchen: {name:'Kitchen', values:{top:'51.8', bottom:'47.2', target:'55', burner_left:'on', burner_right:'on', boost:'on',
+  kitchen: {name:'Kitchen', values:{top:'51.8', bottom:'47.2', target:'55', burner_left:'on', burner_right:'on',
     wifi:'fair', next_event:at(1, 6)}, event:event(55), config:ONE_ELEMENT},
   bathroom: {name:'Ground Floor Bathroom', values:{top:'28.4', bottom:'24.9', target:'0', vacation:'on', wifi:'excellent'},
     config:ONE_ELEMENT},
-  guest: {name:'Guest Bathroom', values:{top:'unknown', top_ok:'off', bottom:'41.3', target:'50', element_1:'on', wifi:'very_weak',
-    cloud:'off', next_event:at(1, 5, 30)}, event:event(50), config:ONE_ELEMENT},
-  laundry: {name:'Laundry', values:{top:'42.0', bottom:'40.6', target:'50', element_1:'on', element_2:'on', vacation:'on',
-    next_event:at(1, 7)}, event:event(null)},
+  guest: {name:'Guest Bathroom', values:{top:'unknown', top_ok:'off', bottom:'41.3', target:'50', source:'electric',
+    source_code:2, element_1:'on', wifi:'very_weak', cloud:'off', next_event:at(1, 5, 30)},
+    event:event(50, {heating_mode:'electric_only', source:'electric', source_code:2}), config:ONE_ELEMENT},
+  laundry: {name:'Laundry', values:{top:'42.0', bottom:'40.6', target:'50', source:'electric', source_code:2,
+    element_1:'on', element_2:'on', boost:'on', next_event:at(1, 7)},
+    event:event(null, {heating_mode:'electric_only', source:'electric', source_code:2})},
   garage: {name:'Garage', values:{top:'36.4', bottom:'33.0', target:'0', next_event:at(1, 6, 30)}, event:event(45), unreachable:true},
   roof: {name:'Rooftop', values:{top:'58.1', bottom:'57.4', target:'55', burner_left:'on', next_event:at(0, 22)},
     event:event(55, {repeat_days:null})},
-  // Status chip check scenes: a lone flame with an element (heating), and an unknown heating status.
+  // Status chip check scenes: a lone flame with an element (heating), and an unknown heating status (an unknown source
+  // code heats nothing).
   utility: {name:'Utility Room', values:{top:'47.9', bottom:'44.2', target:'55', source:'hybrid', burner_left:'on',
     element_1:'on', next_event:at(1, 6)}, event:event(55)},
-  studio: {name:'Studio', values:{top:'44.6', bottom:'40.3', target:'50', burner_left:'unknown', element_1:'on',
+  studio: {name:'Studio', values:{top:'44.6', bottom:'40.3', target:'50', burner_left:'unknown',
     source:'unknown', source_code:7, next_event:at(1, 6)}, event:event(50)},
-  // The widest footer: Heating, an unknown mode and every end icon.
-  porch: {name:'Porch', values:{top:'49.0', bottom:'45.5', target:'55', source:'unknown', source_code:7, burner_left:'on',
-    burner_right:'on', wifi:'excellent', cloud:'off', clock:'on', next_event:at(1, 6)}, event:event(55)},
+  // The widest footer that can happen: Heating, both sources in the mode pill and every end icon. An unknown source
+  // never heats (Studio shows that pill).
+  porch: {name:'Porch', values:{top:'49.0', bottom:'45.5', target:'55', source:'hybrid', source_code:3, burner_left:'on',
+    burner_right:'on', element_1:'on', wifi:'excellent', cloud:'off', clock:'on', next_event:at(1, 6)}, event:event(55)},
   // The live Mode pill for electric; the modes scenes show it beside gas, hybrid and unknown.
-  workshop: {name:'Workshop', values:{top:'45.2', bottom:'41.8', target:'50', source:'electric', source_code:2,
+  workshop: {name:'Workshop', values:{top:'45.2', bottom:'41.8', target:'40', source:'electric', source_code:2,
     next_event:at(1, 6)}, event:event(50, {heating_mode:'electric_only', source:'electric', source_code:2})},
   // The longest values the acceptance checks name, at once.
   stress: {name:'Ground Floor Master Bathroom', values:{top:'88.8', bottom:'47.2', target:'72.5', source:'hybrid', source_code:3,
