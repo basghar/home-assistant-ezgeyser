@@ -1205,7 +1205,13 @@ test("the footer wrap rule measures the sample and the card's own end group and 
   };
   t.card._card = { ...t.card._card, querySelector: (selector) => (selector === '.card' ? card : null) };
   const sample = { '.left': 113, '.right': 144, '.footer': 228, '.footer .start': 154 };
-  t.card._sample = { querySelector: (selector) => ({ getBoundingClientRect: () => ({ width: sample[selector] }) }) };
+  // The sample's widest status word, "↻ 10 min" with its divider: 30 px, wider than this card's own 27.
+  const sampleRight = { '.chip-words .sources': 60, '.chip-words .state-text': 90 };
+  t.card._sample = {
+    querySelector: (selector) => ({
+      getBoundingClientRect: () => ({ width: sample[selector], right: sampleRight[selector] }),
+    }),
+  };
   const run = (width) => {
     rects['.header'].width = width;
     t.card._sampleSize = null;
@@ -1214,19 +1220,22 @@ test("the footer wrap rule measures the sample and the card's own end group and 
     t.card._fitLayout();
     return { ...t.card._fit };
   };
-  // 220 px: two lines; 330 - 50 (end group) - 27 (chip's word) - 36 (mode word) = 217 fits at step 2.
+  // The chip's word counts as the sample's widest, 30 px, so the footer is 330 - 27 + 30 = 333 px.
+  // 220 px: two lines; 333 - 50 (end group) - 30 (chip's word) - 36 (mode word) = 217 fits at step 2.
   assert.deepEqual(run(220), { chipsIcons: false, stacked: true, footerLines: 2, footerStep: 2 });
   assert.deepEqual(
     { ...t.card._sampleSize },
-    { sampleLeft: 113, sampleRight: 144, sampleFooter: 228, sampleStart: 154 },
+    { sampleLeft: 113, sampleRight: 144, sampleFooter: 228, sampleStart: 154, sampleWord: 30 },
   );
   assert.match(card.className, /^card stacked wrap-status no-state-word no-mode-word$/);
-  // 150 px: three lines; 330 - 50 - 50 (whole mode pill) = 230, less 27 and 0, so every step applies.
+  // 150 px: three lines; 333 - 50 - 50 (whole mode pill) = 233, less 30 and 0, so every step applies.
   assert.deepEqual(run(150), { chipsIcons: false, stacked: true, footerLines: 3, footerStep: 2 });
   assert.deepEqual(run(240), { chipsIcons: false, stacked: true, footerLines: 1, footerStep: 2 });
-  // 303 px: one line, 330 - 27 = 303 once the chip's word goes.
+  // 303 px: one line, 333 - 30 = 303 once the chip's word goes.
   assert.deepEqual(run(303), { chipsIcons: false, stacked: false, footerLines: 1, footerStep: 1 });
   assert.match(card.className, /^card no-state-word$/);
+  // 330 px would fit this card's own word, but not the widest: every card of this width drops it alike.
+  assert.deepEqual(run(330), { chipsIcons: false, stacked: false, footerLines: 1, footerStep: 1 });
 });
 test("the hidden sample holds the worst case, with the card's own classes and icon-only chips", () => {
   const { card, api } = setup();
@@ -1245,7 +1254,7 @@ test("the hidden sample holds the worst case, with the card's own classes and ic
   assert.equal((sample.match(/class="chip"/g) || []).length, 2);
   // The widest footer once every step applies: the status chip with its heat icons alone (no word, so no divider), a
   // wordless Unknown pill, then Wi-Fi, cloud and clock.
-  const footer = sample.match(/<div class="footer">.*<\/div>$/)[0];
+  const footer = sample.match(/<div class="footer">.*<\/div>(?=<div class="heat-status chip-words">)/)[0];
   assert.equal((footer.match(/class="heat-control"/g) || []).length, 2);
   assert.match(
     footer,
@@ -1257,6 +1266,13 @@ test("the hidden sample holds the worst case, with the card's own classes and ic
     /<span class="mode"><span class="quiet">Unknown<\/span><\/span><\/div><div class="status"><span class="wifi">.*<span class="cloud">.*<span class="clock">/,
   );
   assert.doesNotMatch(footer, /mode-word|Heating|left</);
+  // Apart from it, every word the chip can say on top of each other, for the widest (see layout-fit.js).
+  assert.match(
+    sample,
+    /<div class="heat-status chip-words"><div class="sources">(<div class="heat-control"><\/div>){2}<\/div><span class="state-text"><span class="words"><span class="activity shed countdown"><svg class="icon"[^]*?<\/svg><span>10 min<\/span><\/span><span class="activity shed">Retrying<\/span><span class="activity">Heating<\/span><span class="activity">Idle<\/span><\/span><\/span><\/div><\/div>/,
+  );
+  assert.match(api.STYLE, /\.sample \.words\{display:inline-grid;align-items:center\}/);
+  assert.match(api.STYLE, /\.sample \.words>\*\{grid-area:1 \/ 1\}/);
   assert.match(api.STYLE, /\.chips-icons \.chip\{width:var\(--chip-h\);padding:0\}/);
   assert.match(api.STYLE, /ha-card,\.sample\{font-family:/);
   assert.match(api.STYLE, /\.name\{[^}]*font-size:16px/);
@@ -1444,18 +1460,22 @@ test('load shedding with nothing heating (A, C, G): the badge names it and the a
     '<button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Gas load shedding. Retrying in 7 minutes, at 7:42 PM." title="Gas load shedding · retry 7:42 PM (in 7 min)"><span>Load shedding</span></button>',
   );
   // The badge's icon is the flame struck through.
-  assert.match(badgeOf(html), /<path d="M12 10\.941c[^"]*M3 3l18 18"\/>/);
+  assert.match(badgeOf(html), /<path d="M12 10\.941c[^"]*M4 4l16 16"\/>/);
   const chip = chipOf(html);
   assert.match(
     chip,
     /^<div class="heat-status tint-shed" role="group" aria-label="Not heating\. Gas unavailable, retrying in 7 minutes\.">/,
   );
-  assert.match(chip, /<svg class="heat gas  shed"[^]*<path class="strike" d="M5\.5 2\.5 18\.5 15\.5"\/>/);
-  assert.doesNotMatch(chip, /class="heat electric[^"]*shed/);
-  // The word opens the details; the countdown keeps "10 min" beside it for the layout rules to measure.
+  // The strike is the badge's line, drawn at the glyph's scale like the Android app's.
   assert.match(
     chip,
-    /<button class="state-text entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Open gas load shedding details" title="Not heating\. Gas unavailable, retrying in 7 minutes\."><span class="activity shed countdown"><svg class="icon"[^]*?<\/svg><span class="minutes"><span>7 min<\/span><span class="widest">10 min<\/span><\/span><\/span><\/button><\/div>$/,
+    /<svg class="heat gas  shed"[^]*<g transform="translate\(3\.6 \.5\) scale\(\.7\)"><path class="glyph" d="M12 10\.941c[^"]*"\/><path class="strike" d="M4 4l16 16"\/><\/g>/,
+  );
+  assert.doesNotMatch(chip, /class="heat electric[^"]*shed/);
+  // The word, Tabler's rotate-clockwise and the minutes, opens the details.
+  assert.match(
+    chip,
+    /<button class="state-text entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Open gas load shedding details" title="Not heating\. Gas unavailable, retrying in 7 minutes\."><span class="activity shed countdown"><svg class="icon"[^>]*><path d="M4\.05 11a8 8 0 1 1 \.5 4m-\.5 5v-5h5"\/><\/svg><span>7 min<\/span><\/span><\/button><\/div>$/,
   );
   // The mode pill is unchanged.
   assert.match(html, /class="mode entity-button" data-entity="source" aria-label="Mode: gas only/);
@@ -1487,6 +1507,18 @@ test('load shedding while the elements heat (B, D, I): the chip stays red Heatin
   assert.match(chip, /aria-label="Heating on electric\. Gas is waiting: retrying in 7 minutes\."/);
 });
 
+test('load shedding with Boost on gas: the elements heat while gas waits, worded as both together, as the Android app', () => {
+  // The electric backup is only gas + backup switched to electric; any other source with an element on is "Electric".
+  const t = shedding({ boost: 'on', element_1: 'on' });
+  assert.match(chipOf(t.html()), /aria-label="Heating on electric\. Gas is waiting: retrying in 7 minutes\."/);
+  t.card._openDetails('load-shedding');
+  assert.match(
+    t.card.dialog.innerHTML,
+    /<\/span>Electric<\/dd><dd class="hint">The elements heat while gas waits\. At 7:42 PM it tries gas again\./,
+  );
+  assert.doesNotMatch(t.card.dialog.innerHTML, /class="join"/);
+});
+
 test('load shedding among other issues (H) is counted and listed first; unreachable (J) mutes it', () => {
   const t = shedding({ top_ok: 'off', top: 'unknown', wifi: 'very_weak' });
   let html = t.html();
@@ -1506,7 +1538,7 @@ test('load shedding among other issues (H) is counted and listed first; unreacha
   );
   assert.match(
     html,
-    /<div class="right"><span class="line">Last known values<\/span><span class="line"><svg class="icon"[^]*?M3 3l18 18"\/><\/svg><span>Load shedding<\/span><\/span><\/div>/,
+    /<div class="right"><span class="line">Last known values<\/span><span class="line"><svg class="icon"[^]*?M4 4l16 16"\/><\/svg><span>Load shedding<\/span><\/span><\/div>/,
   );
   assert.doesNotMatch(html, /tint-shed|countdown|heat-status|data-action="load-shedding"/);
 });
@@ -1612,7 +1644,8 @@ test('the card shows Retrying only for a retry it saw, for up to 10 s, and annou
     /^<div class="heat-status tint-shed" role="group" aria-label="Retrying gas ignition\.">[^]*class="strike"[^]*<span class="activity shed">Retrying<\/span><\/button><\/div>$/,
   );
   t.card._openDetails('load-shedding');
-  assert.match(t.card.dialog.innerHTML, /last try failed 7:25 PM[^]*<dt>Next try<\/dt><dd>Retrying<\/dd>/);
+  // During a try the header is the name alone, as in the Android app; Next try says Retrying.
+  assert.match(t.card.dialog.innerHTML, /<p class="when">Kitchen<\/p>[^]*<dt>Next try<\/dt><dd>Retrying<\/dd>/);
   assert.equal(t.card.announce.textContent, 'Not heating. Gas unavailable, retrying in 1 minute.');
   // 10 s after the flag went off it ends: Idle and All OK, announced; the window closes.
   html = atTime(NOW + 1000 + RETRY_MS, () => (t.card._render(), t.html()));
@@ -1651,12 +1684,36 @@ test('the card shows Retrying only for a retry it saw, for up to 10 s, and annou
   );
 });
 
-test('the countdown is measured at its widest, "10 min", so the word never comes and goes with the minutes', () => {
+test('load shedding is announced on its own, beside other issues, and never right after stale values', () => {
+  // Weak Wi-Fi first: the badge already names an issue, yet load shedding starting is still announced.
+  const t = setup();
+  atTime(NOW, () => t.update({ wifi: 'very_weak' }));
+  assert.equal(t.card.announce.textContent, '');
+  atTime(NOW, () => t.update({ load_shedding: 'on', gas_retry: RETRY }));
+  assert.equal(t.card.announce.textContent, 'Not heating. Gas unavailable, retrying in 7 minutes.');
+  // The minutes going by are not announced.
+  t.card.announce.textContent = '';
+  atTime(NOW + 60000, () => t.card._render());
+  assert.equal(t.card.announce.textContent, '');
+  // Unreachable and back: the values were stale, so the first live render is a new start, not announced.
+  atTime(NOW + 61000, () => t.update({ top: 'unavailable' }));
+  atTime(NOW + 62000, () => t.update({ top: '51.8' }));
+  assert.match(chipOf(t.html()), /tint-shed/);
+  assert.equal(t.card.announce.textContent, '');
+  // Ending is announced with the chip's new state, the Wi-Fi issue still there.
+  atTime(NOW + 63000, () => t.update({ target: '0' }));
+  atTime(NOW + 64000, () => t.update({ load_shedding: 'off', gas_retry: 'unknown' }));
+  assert.equal(t.card.announce.textContent, 'Idle');
+  assert.match(badgeOf(t.html()), /<span>Weak Wi-Fi<\/span>/);
+});
+
+test('every status word counts as the widest the chip can say, "↻ 10 min", so it never comes and goes', () => {
   const { api } = setup();
-  assert.match(api.STYLE, /\.minutes\{display:inline-grid;font-variant-numeric:tabular-nums\}/);
-  assert.match(api.STYLE, /\.minutes>\*\{grid-area:1 \/ 1\}/);
-  assert.match(api.STYLE, /\.widest\{display:none;visibility:hidden\}/);
-  assert.match(api.STYLE, /\.measure \.widest\{display:inline\}/);
+  assert.match(
+    api.STYLE,
+    /\.countdown\{display:inline-flex;align-items:center;gap:2px;font-variant-numeric:tabular-nums\}/,
+  );
+  assert.match(api.STYLE, /\.countdown \.icon\{width:10px;height:10px;stroke-width:2\.4\}/);
   // Amber and its divider from the existing warning tokens; the tint, like the red one, never changes the chip's size.
   assert.match(api.STYLE, /\.tint-shed\{background:var\(--warn-bg\);border-color:transparent;color:var\(--warn\)\}/);
   assert.match(
@@ -1664,13 +1721,22 @@ test('the countdown is measured at its widest, "10 min", so the word never comes
     /\.tint-shed \.state-text\{border-left-color:color-mix\(in srgb,var\(--warn\) 30%,transparent\)\}/,
   );
   assert.match(api.STYLE, /\.gas\.shed\{color:var\(--warn\)\}/);
-  // The widest countdown chip is 124.4 px with Roboto, 6.2 px more than Heating's 118.2: it keeps its word on a 156 px
-  // card's own line (126 px), and drops it whole at 296 and 200 px, as Heating does (these are the measured widths).
-  const fit = (m) => api.fitLayout({ sampleLeft: 113, sampleRight: 144, sampleFooter: 230, sampleStart: 175, ...m });
+  assert.match(api.STYLE, /\.strike\{fill:none;stroke:currentColor;stroke-width:2\.3;stroke-linecap:round\}/);
+  // The widest countdown chip is 124.4 px with Roboto, 6.2 px more than Heating's 118.2 (measured widths); the sample's
+  // word, 57.4 px with its divider, counts for every card, as the Android app's FooterSample.word does. It keeps its word
+  // on a 156 px card's own line (126 px), and drops it whole at 296 and 200 px.
+  const fit = (m) =>
+    api.fitLayout({ sampleLeft: 113, sampleRight: 144, sampleFooter: 230, sampleStart: 175, sampleWord: 57.4, ...m });
   const step = (width, footer, stateWord) =>
     fit({ width, left: 113, right: 148, footer, stateWord, modeWord: 46, status: 60, mode: 85 }).footerStep;
   // On three lines the footer's first line is the chip alone.
   assert.equal(step(126, 124.4 + 60 + 85, 57.4), 0);
-  assert.equal(step(126, 118.2 + 60 + 85, 51.2), 0);
   assert.equal(step(124, 124.4 + 60 + 85, 57.4), 1);
+  // Heating, or "7 min", counts as wide as "↻ 10 min": where that does not fit, every card of the width drops its word.
+  assert.equal(step(126, 118.2 + 60 + 85, 51.2), 0);
+  assert.equal(step(120, 118.2 + 60 + 85, 51.2), 1);
+  assert.equal(step(124, 122 + 60 + 85, 55), 1);
+  // Without a measured sample word the card's own word counts.
+  const own = { width: 120, left: 113, right: 148, footer: 118.2 + 60 + 85, stateWord: 51.2, modeWord: 46, status: 60 };
+  assert.equal(fit({ ...own, mode: 85, sampleWord: 0 }).footerStep, 0);
 });

@@ -1,7 +1,8 @@
 // The worst case the stacking and footer rules measure (see layout-fit.js), with the card's own classes, in a hidden
 // element: the widest reading and second line on the left; the target, an event a week ahead and two icon-only mode chips
 // on the right; and the widest footer line once every step applies: the status chip with its heat icons alone (its word
-// goes whole), an Unknown mode pill without its word, then Wi-Fi, cloud and clock.
+// goes whole), an Unknown mode pill without its word, then Wi-Fi, cloud and clock. Apart from it, the status chip with
+// every word it can say on top of each other, so the footer counts the widest, "↻ 10 min", as the Android app does.
 import { html } from '../html.js';
 import { icon, wifiIcon } from '../icons.js';
 
@@ -33,4 +34,15 @@ export const SAMPLE = html`
       <span class="cloud">${icon('cloud')}</span>
       <span class="clock">${icon('clockAlert')}</span>
     </div>
+  </div>
+  <div class="heat-status chip-words">
+    <div class="sources"><div class="heat-control"></div><div class="heat-control"></div></div>
+    <span class="state-text">
+      <span class="words">
+        <span class="activity shed countdown">${icon('retry')}<span>10\u202Fmin</span></span>
+        <span class="activity shed">Retrying</span>
+        <span class="activity">Heating</span>
+        <span class="activity">Idle</span>
+      </span>
+    </span>
   </div>`;

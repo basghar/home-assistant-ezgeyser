@@ -4,7 +4,8 @@
 // the same kind of rule: the end group takes its own line iff SAMPLE's footer line does not fit, and the mode pill too
 // iff its start does not. The mode chips lose their words if the card's own row does not fit; the footer's first line
 // drops the status chip's word whole (the tint or the outline already says it), then the mode pill's word, stopping at
-// the first step that fits.
+// the first step that fits. The word counts as wide as the widest the chip can say (SAMPLE's, "↻ 10 min"), so cards of
+// a width keep or drop it alike and a countdown never makes it come and go, as in the Android app.
 
 const ROW_GAP = 10;
 
@@ -15,10 +16,12 @@ export function fitLayout(m) {
   const chipsIcons = (stacked ? 0 : m.left + ROW_GAP) + m.right > m.width;
   const footerLines = m.sampleFooter > m.width ? (m.sampleStart > m.width ? 3 : 2) : 1;
 
+  // A chip without a word (a lone flame) has nothing to drop.
+  const stateWord = m.stateWord > 0 ? Math.max(m.stateWord, m.sampleWord || 0) : 0;
   // On its own line the mode pill always drops its word (see `fitClasses`), which saves nothing on the first line.
-  let footer = m.footer - (footerLines > 1 ? m.status : 0) - (footerLines > 2 ? m.mode : 0);
+  let footer = m.footer - m.stateWord + stateWord - (footerLines > 1 ? m.status : 0) - (footerLines > 2 ? m.mode : 0);
   let footerStep = 0;
-  for (const saving of [m.stateWord, footerLines > 2 ? 0 : m.modeWord]) {
+  for (const saving of [stateWord, footerLines > 2 ? 0 : m.modeWord]) {
     if (footer <= m.width) break;
     footer -= saving;
     footerStep += 1;
@@ -40,6 +43,7 @@ export function fitClasses(fit) {
 }
 
 const width = (element) => element?.getBoundingClientRect().width || 0;
+const rightOf = (root, selector) => root.querySelector(selector)?.getBoundingClientRect().right || 0;
 
 // The worst case's widths, from the hidden sample (templates/sample.js); null until it has been laid out.
 export function measureSample(sample) {
@@ -48,6 +52,8 @@ export function measureSample(sample) {
     sampleRight: width(sample.querySelector('.right')),
     sampleFooter: width(sample.querySelector('.footer')),
     sampleStart: width(sample.querySelector('.footer .start')),
+    // The widest status word with its divider, measured as the card's (see `measureCard`).
+    sampleWord: Math.max(0, rightOf(sample, '.chip-words .state-text') - rightOf(sample, '.chip-words .sources')),
   };
   return size.sampleLeft ? size : null;
 }

@@ -201,9 +201,10 @@ setup errors. Installations without Home Assistant's `frontend` skip the card.
   unreachable or while its address is unavailable. Your browser must be on the geyser's network to reach that page.
 
 Cards are all the same height, follow Home Assistant's light or dark mode, fit their column, and work in Sections and
-Masonry views. Text never shrinks or wraps: when a card is too narrow, the status chip leaves out its word, then the
-mode pill its word and divider. Cards narrower than about 255 px put the Wi-Fi and cloud icons on a second footer
-line, and narrower than about 170 px the mode pill too. Select the Wi-Fi icon for the level and its history. A missing
+Masonry views. Text never shrinks or wraps: when a card is too narrow, the status chip leaves out its word (on every card
+of that width alike: the word counts as its widest, **↻ 10 min**), then the mode pill its word and divider. Cards
+narrower than about 255 px put the Wi-Fi and cloud icons on a second footer line, and narrower than about 170 px the
+mode pill too. Select the Wi-Fi icon for the level and its history. A missing
 or disabled entity just hides its item.
 
 ### YAML configuration

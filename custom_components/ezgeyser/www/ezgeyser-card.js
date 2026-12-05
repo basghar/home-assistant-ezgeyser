@@ -241,12 +241,16 @@ export class EzGeyserCard extends HTMLElement {
     if (delay !== null) this._tick = setTimeout(() => this._render(), delay);
   }
 
-  // Screen readers hear the chip's new state when load shedding starts or ends, not on the first render.
+  // Screen readers hear the chip's new state when load shedding starts or ends, whatever else the badge names; never on
+  // the first render, nor while the values are stale or the heat unknown. Those forget what the card showed, so the
+  // first live render after them is a new start, as for a retry (the Android app's rule too).
   _announceShedding(view) {
-    const shown = Boolean(view.heat.shed);
-    if (this._shedShown !== undefined && shown !== this._shedShown && !view.stale && view.heat.known) {
-      this._announce.textContent = view.heat.activity;
+    if (view.stale || !view.heat.known) {
+      this._shedShown = undefined;
+      return;
     }
+    const shown = Boolean(view.heat.shed);
+    if (this._shedShown !== undefined && shown !== this._shedShown) this._announce.textContent = view.heat.activity;
     this._shedShown = shown;
   }
 

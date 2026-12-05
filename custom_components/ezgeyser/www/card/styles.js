@@ -509,15 +509,14 @@ ha-card, .sample {
 }
 
 /* Gas load shedding: the flame struck through in amber. While nothing heats the chip is amber too, its word the countdown
-   to the retry (its outlined bolt a touch lighter); while the elements heat it stays red Heating. The countdown keeps
-   the widest it can be, "10 min", for the layout rules to measure. */
+   to the retry (its outlined bolt a touch lighter); while the elements heat it stays red Heating. */
 .gas.shed {
   color: var(--warn);
 }
 .strike {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2.3;
   stroke-linecap: round;
 }
 .tint-shed {
@@ -538,26 +537,14 @@ ha-card, .sample {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  font-variant-numeric: tabular-nums;
 }
 .countdown .icon {
   width: 10px;
   height: 10px;
   stroke-width: 2.4;
 }
-.minutes {
-  display: inline-grid;
-  font-variant-numeric: tabular-nums;
-}
-.minutes > * {
-  grid-area: 1 / 1;
-}
-.widest {
-  display: none;
-  visibility: hidden;
-}
-.measure .widest {
-  display: inline;
-}
+
 @media (min-resolution: 2dppx) {
   .mode, .mode-word, .heat-status, .state-text {
     border-width: .5px;
@@ -662,6 +649,14 @@ ha-card, .sample {
 }
 .sample, .sample > * {
   width: max-content;
+}
+/* Every status word the chip can say, on top of each other: the layout rules count the widest */
+.sample .words {
+  display: inline-grid;
+  align-items: center;
+}
+.sample .words > * {
+  grid-area: 1 / 1;
 }
 
 /* A live region for entering and leaving gas load shedding, heard by screen readers only */

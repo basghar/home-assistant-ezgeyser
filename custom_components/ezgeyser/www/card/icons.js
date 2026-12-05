@@ -27,10 +27,10 @@ export const PATHS = {
   check: 'M5 12l5 5L20 7',
   rocket:
     'M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3-5a9 9 0 0 0 6-8a3 3 0 0 0-3-3a9 9 0 0 0-8 6a6 6 0 0 0-5 3M7 14a6 6 0 0 0-3 6a6 6 0 0 0 6-3m4-8a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
-  // Gas load shedding: the flame struck through (badge, last known values), and the retry arrow, Tabler's reload, for
-  // the countdown.
-  flameOff: `${FLAME}M3 3l18 18`,
-  retry: 'M19.933 13.041a8 8 0 1 1-9.925-8.788c3.899-1 7.935 1.007 9.425 4.747M20 4v5h-5',
+  // Gas load shedding: the flame struck through (badge, last known values; the Android app's ic_flame_off), and the
+  // retry arrow, Tabler's rotate-clockwise as in the Android app, for the countdown.
+  flameOff: `${FLAME}M4 4l16 16`,
+  retry: 'M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5',
   clock: 'M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 7v5l3 3',
   clockAlert: 'M20.986 12.502a9 9 0 1 0-5.973 7.98M12 7v5l3 3m4 1v3m0 3v.01',
   cloud:

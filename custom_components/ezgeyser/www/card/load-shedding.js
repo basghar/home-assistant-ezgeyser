@@ -88,9 +88,12 @@ export function loadSheddingView({ states, retrying, retry, now, hass, name }) {
   const at = (time) => clockTime(new Date(time), hass);
   const minutes = retrying ? null : retryMinutes(retry, now);
   const time = minutes === null ? null : at(retry);
-  const failed = retry === null ? null : at(retry - WAIT_MINUTES * MINUTE);
+  // When the last try failed, the retry time less the wait; not during a retry, as the Android app.
+  const failed = time === null ? null : at(retry - WAIT_MINUTES * MINUTE);
+  // What heats, as the Android app judges it: the electric backup when gas + backup has switched to electric (the
+  // effective source is electric); the elements of hybrid, or of Boost, otherwise.
   const elements = states.element_1?.state === 'on' || states.element_2?.state === 'on';
-  const heats = !elements ? 'none' : states.source?.state === 'hybrid' ? 'hybrid' : 'backup';
+  const heats = !elements ? 'none' : states.source?.state === 'electric' ? 'backup' : 'electric';
   const when = minutes === null ? '' : minutesWords(minutes);
 
   let chipLabel;
@@ -112,7 +115,7 @@ export function loadSheddingView({ states, retrying, retry, now, hass, name }) {
       text: 'Electric backup',
       hint: `The elements heat while gas waits.${backupHint}`,
     },
-    hybrid: {
+    electric: {
       glyphs: ['shed', 'electric'],
       text: 'Electric',
       hint: `The elements heat while gas waits.${time ? ` At ${time} it tries gas again.` : ''}`,

@@ -7,7 +7,10 @@
   (**↻ 7 min**) while nothing heats, red **Heating** while the elements heat, and **Retrying** through a retry the card
   saw, while the geyser wants heat (up to 10 s). The badge or the chip's word opens a details window with the retry
   time, what heats meanwhile, and the failed-ignition and waiting totals. An unreachable card shows it muted under the
-  last known values. Screen readers hear when it starts and ends, not the countdown. New README screenshots.
+  last known values. Screen readers hear when it starts and ends, even beside other issues, but not the countdown,
+  and not right after stale values. It behaves as in the Android app. New README screenshots.
+- Card: on a narrow card, the status chip keeps or drops its word on every card of that width alike. The word counts
+  as the widest the chip can say, **↻ 10 min**, as in the Android app.
 - Card: screen readers hear several issues as one sentence (**3 issues: gas load shedding, top sensor fault, weak
   Wi-Fi.**), and the badge's tooltip lists them a line each.
 - Gas load shedding, from the geyser's `gas` and `lsMin` readings: **Gas load shedding** (on while the geyser waits

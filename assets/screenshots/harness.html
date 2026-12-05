@@ -140,8 +140,9 @@ const SCENES = {
   // not in the README.
   'shedding-check': {dark:false, columns:[345,345], cards:SHEDDING},
   'shedding-check-dark': {dark:true, columns:[345,345], cards:SHEDDING},
-  'shedding-narrow': {dark:false, columns:SHED_WIDTHS, cards:SHED_NARROW},
-  'shedding-narrow-dark': {dark:true, columns:SHED_WIDTHS, cards:SHED_NARROW},
+  // The status word drops at 296 and 200 px and shows at 156 px, on its own line (the canvas's widths).
+  'shedding-narrow': {dark:false, columns:SHED_WIDTHS, cards:SHED_NARROW, word:{296:false, 200:false, 156:true}},
+  'shedding-narrow-dark': {dark:true, columns:SHED_WIDTHS, cards:SHED_NARROW, word:{296:false, 200:false, 156:true}},
   'shedding-retrying': {dark:false, columns:[345,345], cards:['lsE','lsE2'], shedSheets:true},
   'shedding-sheets': {dark:false, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
   'shedding-sheets-dark': {dark:true, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
@@ -198,10 +199,11 @@ const entities = Object.fromEntries(Object.keys(GEYSERS).flatMap(id => Object.en
 })));
 
 // What every scene must hold: no footer item outside the footer or over another, Unknown and the state word in full or
-// not at all, the footer's lines centred between the divider and the card's edge, and cards of the same width at the
-// same height. capture.sh fails on anything listed.
-function checkLayout(cards) {
-  const problems = [], heights = {};
+// not at all, the footer's lines centred between the divider and the card's edge, cards of the same width at the same
+// height, and keeping or dropping the status word alike (it counts as the widest the chip can say), where the scene
+// says at which widths. capture.sh fails on anything listed.
+function checkLayout(cards, expectedWord = {}) {
+  const problems = [], heights = {}, words = {};
   for (const [id, card] of cards) {
     const root = card.shadowRoot, footerElement = root.querySelector('ha-card .footer');
     const footer = footerElement.getBoundingClientRect();
@@ -225,8 +227,14 @@ function checkLayout(cards) {
     const above = Math.min(...items.map(([, r]) => r.top)) - top, below = bottom - Math.max(...items.map(([, r]) => r.bottom));
     if (Math.abs(above - below) > .6) problems.push(`${at}: footer not centred (${above.toFixed(1)} above, ${below.toFixed(1)} below)`);
     (heights[width] ||= new Set()).add(Math.round(card.getBoundingClientRect().height));
+    const word = root.querySelector('ha-card .state-text');
+    if (word) (words[width] ||= new Set()).add(getComputedStyle(word).display !== 'none');
   }
   for (const [width, set] of Object.entries(heights)) if (set.size > 1) problems.push(`${width}px cards differ in height: ${[...set]}`);
+  for (const [width, set] of Object.entries(words)) {
+    if (set.size > 1) problems.push(`${width}px cards differ in keeping the status word`);
+    else if (width in expectedWord && !set.has(expectedWord[width])) problems.push(`${width}px cards ${expectedWord[width] ? 'drop' : 'keep'} the status word`);
+  }
   return problems;
 }
 
@@ -286,7 +294,7 @@ async function main() {
     stage.style.minWidth = '632px'; stage.style.minHeight = '452px';
     cards[0][1]._openDetails(scene.details === true ? 'schedule' : scene.details);
   }
-  const problems = checkLayout(cards);
+  const problems = checkLayout(cards, scene.word);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }
 main();

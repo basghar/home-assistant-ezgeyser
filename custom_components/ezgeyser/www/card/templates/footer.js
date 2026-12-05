@@ -16,7 +16,8 @@ function heatLabel(kind, first, second, count, known) {
 }
 
 // A flame or bolt over one bar per burner side or element (a single bar for a single element). The two bars leave a clear
-// 3-unit gap between their round caps. While gas load shedding, the flame is struck through (`struck`).
+// 3-unit gap between their round caps. While gas load shedding, the flame is struck through (`struck`), with the line of
+// the badge's struck flame drawn at the glyph's scale, as in the Android app.
 export function heatIcon(kind, first, second, count, known = true, struck = false) {
   const on = known && (first || second);
   const label = heatLabel(kind, first, second, count, known);
@@ -26,8 +27,9 @@ export function heatIcon(kind, first, second, count, known = true, struck = fals
     <svg class="heat ${kind} ${on ? 'on' : ''}${struck ? ' shed' : ''}" viewBox="0 0 24 24" role="img"
          aria-label="${label}">
       <title>${label}</title>
-      <g transform="translate(3.6 .5) scale(.7)"><path class="glyph" d="${HEAT_GLYPHS[kind]}"/></g>
-      ${struck && html`<path class="strike" d="M5.5 2.5 18.5 15.5"/>`}
+      <g transform="translate(3.6 .5) scale(.7)">
+        <path class="glyph" d="${HEAT_GLYPHS[kind]}"/>${struck && html`<path class="strike" d="M4 4l16 16"/>`}
+      </g>
       ${bars}
     </svg>`;
 }
@@ -54,18 +56,15 @@ function heatControl(kind, [first, second], count, known, struck = false) {
 // them. The configured source is the mode pill.
 //
 // While gas load shedding the flame is struck through. If nothing heats the chip is amber and its word is the countdown
-// to the retry, "↻ 7 min" (or Retrying), with a narrow space before "min" so "10 min" still fits a 156 px card; if the elements heat it stays red Heating. Then the word opens the load
-// shedding details. The layout rules measure the countdown at its widest, "10 min", so it never comes and goes as the
-// minutes change.
+// to the retry, "↻ 7 min" (or Retrying), with a narrow space before "min" so "10 min" still fits a 156 px card; if the
+// elements heat it stays red Heating. Then the word opens the load shedding details. The layout rules measure every word
+// at the widest the chip can say (the sample's, see layout-fit.js), so it never comes and goes as the minutes change.
 function stateWord(heat) {
   const shed = heat.shed;
   if (shed?.amber) {
     if (shed.retrying) return html`<span class="activity shed">Retrying</span>`;
     if (shed.minutes === null) return null;
-    return html`
-      <span class="activity shed countdown">
-        ${icon('retry')}<span class="minutes"><span>${shed.minutes}\u202Fmin</span><span class="widest">10\u202Fmin</span></span>
-      </span>`;
+    return html`<span class="activity shed countdown">${icon('retry')}<span>${shed.minutes}\u202Fmin</span></span>`;
   }
   return heat.word && html`<span class="activity ${heat.heating ? 'heating' : ''}">${heat.word}</span>`;
 }
