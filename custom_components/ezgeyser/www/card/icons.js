@@ -2,6 +2,10 @@
 import { html } from './html.js';
 import { WIFI } from './status.js';
 
+// The Tabler flame (see HEAT_GLYPHS).
+const FLAME =
+  'M12 10.941c2.333-3.308.167-7.823-1-8.941c0 3.395-2.235 5.299-3.667 6.706C5.903 10.114 5 12 5 14.294C5 17.998 8.134 21 12 21s7-3.002 7-6.706c0-1.712-1.232-4.403-2.333-5.588c-2.084 3.353-3.257 3.353-4.667 2.235';
+
 export const PATHS = {
   warning: 'M12 3L2 21h20L12 3Zm0 6v5m0 3v.1',
   // Temperature: the word "Target" beside it says it is the set point.
@@ -23,6 +27,10 @@ export const PATHS = {
   check: 'M5 12l5 5L20 7',
   rocket:
     'M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3-5a9 9 0 0 0 6-8a3 3 0 0 0-3-3a9 9 0 0 0-8 6a6 6 0 0 0-5 3M7 14a6 6 0 0 0-3 6a6 6 0 0 0 6-3m4-8a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
+  // Gas load shedding: the flame struck through (badge, last known values), and the retry arrow, Tabler's reload, for
+  // the countdown.
+  flameOff: `${FLAME}M3 3l18 18`,
+  retry: 'M19.933 13.041a8 8 0 1 1-9.925-8.788c3.899-1 7.935 1.007 9.425 4.747M20 4v5h-5',
   clock: 'M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 7v5l3 3',
   clockAlert: 'M20.986 12.502a9 9 0 1 0-5.973 7.98M12 7v5l3 3m4 1v3m0 3v.01',
   cloud:
@@ -34,7 +42,7 @@ export const PATHS = {
 // The live heat icons, the mode pill and the heating mode glyph draw these filled or outlined. Gas is the Tabler flame (it was a teardrop that
 // read as water), the same path as the Android app's; it ends where it starts, so it also fills cleanly.
 export const HEAT_GLYPHS = {
-  gas: 'M12 10.941c2.333-3.308.167-7.823-1-8.941c0 3.395-2.235 5.299-3.667 6.706C5.903 10.114 5 12 5 14.294C5 17.998 8.134 21 12 21s7-3.002 7-6.706c0-1.712-1.232-4.403-2.333-5.588c-2.084 3.353-3.257 3.353-4.667 2.235',
+  gas: FLAME,
   electric: 'M13.6 2 5 13.4h6.2L10.2 22 19 10.4h-6.2L13.6 2Z',
 };
 

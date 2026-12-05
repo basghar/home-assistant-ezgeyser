@@ -507,6 +507,57 @@ ha-card, .sample {
 .tint-heating .state-text {
   border-left-color: color-mix(in srgb, var(--heating-chip) 50%, transparent);
 }
+
+/* Gas load shedding: the flame struck through in amber. While nothing heats the chip is amber too, its word the countdown
+   to the retry (its outlined bolt a touch lighter); while the elements heat it stays red Heating. The countdown keeps
+   the widest it can be, "10 min", for the layout rules to measure. */
+.gas.shed {
+  color: var(--warn);
+}
+.strike {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.tint-shed {
+  background: var(--warn-bg);
+  border-color: transparent;
+  color: var(--warn);
+}
+.tint-shed .state-text {
+  border-left-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.tint-shed .electric:not(.on) {
+  opacity: .85;
+}
+.activity.shed {
+  font-weight: 500;
+}
+.countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.countdown .icon {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.4;
+}
+.minutes {
+  display: inline-grid;
+  font-variant-numeric: tabular-nums;
+}
+.minutes > * {
+  grid-area: 1 / 1;
+}
+.widest {
+  display: none;
+  visibility: hidden;
+}
+.measure .widest {
+  display: inline;
+}
 @media (min-resolution: 2dppx) {
   .mode, .mode-word, .heat-status, .state-text {
     border-width: .5px;
@@ -613,7 +664,17 @@ ha-card, .sample {
   width: max-content;
 }
 
-/* Next scheduled event details window */
+/* A live region for entering and leaving gas load shedding, heard by screen readers only */
+.announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Details windows: the next scheduled event, and gas load shedding */
 dialog.details {
   border: 0;
   padding: 0;
@@ -725,6 +786,12 @@ dialog.details::backdrop {
 .heat-mode .electric {
   stroke: var(--electric);
 }
+.heat-mode .electric.on {
+  fill: var(--electric);
+}
+.heat-mode .shed {
+  stroke: var(--warn);
+}
 .heat-mode .backup {
   opacity: .5;
 }
@@ -736,6 +803,19 @@ dialog.details::backdrop {
   height: 14px;
   stroke: var(--secondary);
   stroke-width: 2;
+}
+/* A lifetime total: its name over "All time" */
+.total dt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.total dd {
+  align-self: center;
+}
+.total .hint {
+  font-size: 12px;
+  color: var(--tertiary);
 }
 .sheet footer {
   display: flex;

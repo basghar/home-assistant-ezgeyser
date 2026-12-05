@@ -16,12 +16,15 @@ export function connectivity(shown) {
   return { level, cloud, clockOff: shown.clock?.state === 'on' };
 }
 
-// The badge counts sensor faults and connectivity problems: none is "All OK", one is named, several are counted. The
-// visible name of a sensor fault is short ("Top sensor"): the badge shares row 1 with the name, and the striped tank half
-// and the dash already say it is a fault. Screen readers hear the full name.
-export function problems(shown, link) {
+// The badge counts gas load shedding, sensor faults and connectivity problems: none is "All OK", one is named, several
+// are counted. The visible name of a sensor fault is short ("Top sensor"): the badge shares row 1 with the name, and the
+// striped tank half and the dash already say it is a fault. Screen readers hear the full name.
+export const SHEDDING = 'Gas load shedding';
+
+export function problems(shown, link, shedding = false) {
   const fault = (key) => shown[`${key}_ok`]?.state === 'off';
   return [
+    shedding && SHEDDING,
     fault('top') && 'Top sensor fault',
     fault('bottom') && 'Bottom sensor fault',
     link.level === 'very_weak' && 'Weak Wi-Fi',
@@ -32,8 +35,13 @@ export function problems(shown, link) {
 
 export function badgeText(issues) {
   if (issues.length > 1) return `${issues.length} issues`;
+  if (issues[0] === SHEDDING) return 'Load shedding';
   return issues[0]?.replace(/ fault$/, '') || 'All OK';
 }
+
+// What screen readers hear for several issues: "3 issues: gas load shedding, top sensor fault, weak Wi-Fi."
+export const issuesLabel = (issues) =>
+  `${issues.length} issues: ${issues.map((issue) => issue.charAt(0).toLowerCase() + issue.slice(1)).join(', ')}.`;
 
 // The footer's end group as one sentence: "Wi-Fi Very weak, cloud offline, clock off".
 export function linkLabel(link) {

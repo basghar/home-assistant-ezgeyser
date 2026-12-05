@@ -1,8 +1,9 @@
 // What the card shows, worked out from Home Assistant's states as plain data. The templates only lay it out.
 import { devicePage } from './device-page.js';
 import { FIELDS, OPTIONAL } from './entities.js';
+import { loadSheddingView } from './load-shedding.js';
 import { celsius, numeric } from './states.js';
-import { badgeText, connectivity, problems } from './status.js';
+import { SHEDDING, badgeText, connectivity, issuesLabel, problems } from './status.js';
 import { tankColors } from './tank-colors.js';
 
 // A faulted sensor's reading, and a source code the sensor cannot name, are expected to be unknown.
@@ -48,8 +49,9 @@ function modeView(state) {
  * @param shown     the states to display: the current ones, or the last complete ones while unreachable
  * @param status    from availability(states)
  * @param schedule  from scheduleView(), or null
+ * @param shedding  { retrying, retry, now } from trackRetry() in load-shedding.js
  */
-export function buildView({ config, hass, states, shown, status, deviceId, ids, last, schedule }) {
+export function buildView({ config, hass, states, shown, status, deviceId, ids, last, schedule, shedding }) {
   const { missing, unreachable, unknown } = status;
   const lang = hass.locale?.language || 'en';
   const device = hass.devices?.[deviceId];
@@ -76,19 +78,30 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
       .replaceAll('_', ' ') ||
     'Geyser';
 
+  // Gas load shedding, from the current states: not while unreachable, when the last known values say it muted.
+  const shed = unreachable ? null : loadSheddingView({ states, hass, name, ...shedding });
+  const lastShed = unreachable && shown.load_shedding?.state === 'on';
+
   const link = connectivity(shown);
-  const issues = problems(shown, link);
+  const issues = problems(shown, link, Boolean(shed));
   let badge = badgeText(issues);
   if (unknown) badge = 'Status unknown';
   if (missing) badge = 'Check entities';
   if (config.device_id === '') badge = 'Select geyser';
   if (unreachable) badge = 'Unreachable';
   const warning = missing || unreachable || unknown || issues.length > 0;
-  // Screen readers hear every issue; the badge itself counts them.
+  // Screen readers hear every issue; the badge itself counts them, and its tooltip lists them, a line each.
+  const listed = issues.length > 0 && badge === badgeText(issues);
   let badgeLabel = badge;
-  if (issues.length && badge === badgeText(issues)) {
-    badgeLabel = issues.length > 1 ? `${badge}: ${issues.join(', ')}` : issues[0];
+  let badgeTip = badge;
+  if (listed && issues.length > 1) {
+    badgeLabel = issuesLabel(issues);
+    badgeTip = issues.map((issue) => (issue === SHEDDING ? shed.listTip : issue)).join('\n');
+  } else if (listed) {
+    badgeLabel = shed ? shed.label : issues[0];
+    badgeTip = shed ? shed.tip : issues[0];
   }
+  if (lastShed) badgeLabel = 'Unreachable. Last known: gas load shedding.';
   const page = devicePage(device);
 
   // Tank bar
@@ -122,7 +135,23 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
   return {
     stale: unreachable,
     name,
-    badge: { text: badge, label: badgeLabel, warning, icon: unreachable ? 'offline' : warning ? 'warning' : 'check' },
+    badge: {
+      text: badge,
+      label: badgeLabel,
+      tip: badgeTip,
+      warning,
+      icon: unreachable
+        ? 'offline'
+        : listed && issues.length === 1 && shed
+          ? 'flameOff'
+          : warning
+            ? 'warning'
+            : 'check',
+      // While load shedding, the badge opens its details window.
+      action: listed && Boolean(shed),
+    },
+    shed,
+    lastShed,
     main,
     devicePage: { page, enabled: Boolean(page) && !missing && !unreachable },
     tank: {
@@ -153,8 +182,11 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
       tinted: heatKnown && heating,
       heating,
       // The full state, for screen readers; the visible word, none for a lone flame, which its half-lit icon says.
-      activity: heating ? 'Heating' : left || right ? 'Flame detected' : 'Idle',
+      activity: shed && heatKnown ? shed.chipLabel : heating ? 'Heating' : left || right ? 'Flame detected' : 'Idle',
       word: heating ? 'Heating' : left || right ? null : 'Idle',
+      // Load shedding strikes the flame. While nothing heats the chip is amber, and its word counts down to the retry
+      // (or says Retrying); while the elements heat it stays red Heating.
+      shed: shed && heatKnown ? { amber: !heating, retrying: shed.retrying, minutes: shed.minutes } : null,
     },
     mode: modeView(shown.source),
     link,

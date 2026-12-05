@@ -15,12 +15,19 @@ function devicePageLink({ page, enabled }) {
     </a>`;
 }
 
+// The badge; while gas load shedding, a button that opens its details window.
+function badge({ text, label, tip, warning, icon: name, action }) {
+  const content = html`${icon(name)}<span>${text}</span>`;
+  return action
+    ? html`
+        <button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog"
+                aria-label="${label}" title="${tip}">${content}</button>`
+    : html`<div class="badge ${warning ? 'warning' : ''}" role="img" aria-label="${label}" title="${tip}">${content}</div>`;
+}
+
 export const header = (view) => html`
   <div class="header">
     <h2 class="name" title="${view.name}">${view.name}</h2>
-    <div class="badge ${view.badge.warning ? 'warning' : ''}" role="img" aria-label="${view.badge.label}"
-         title="${view.badge.label}">
-      ${icon(view.badge.icon)}<span>${view.badge.text}</span>
-    </div>
+    ${badge(view.badge)}
     ${devicePageLink(view.devicePage)}
   </div>`;

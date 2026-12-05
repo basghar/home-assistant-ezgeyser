@@ -4,8 +4,9 @@
 // plain ES modules in card/, which Home Assistant serves next to this file:
 //
 //   view.js           what the card shows, worked out from the entity states as plain data
+//   load-shedding.js  gas load shedding: the countdown to the retry, the few seconds of a retry, and their words
 //   templates/        the markup, one file per row (header, temperatures and right column, footer), the details
-//                     window, and the hidden worst-case sample the layout rules measure
+//                     windows, and the hidden worst-case sample the layout rules measure
 //   html.js           the html`` tag the templates use: it escapes every value
 //   styles.js         the CSS, one section per row
 //   layout-fit.js     the adaptive steps for narrow cards, from measured widths
@@ -14,10 +15,11 @@ import { configForm, stubConfig, validateConfig } from './card/config.js';
 import { FIELDS, deviceEntities } from './card/entities.js';
 import { html, raw } from './card/html.js';
 import { FIT_NONE, fitClasses, fitLayout, measureCard, measureSample } from './card/layout-fit.js';
+import { NOT_TRACKED, nextChange, retryMinutes, trackRetry } from './card/load-shedding.js';
 import { scheduleView } from './card/schedule.js';
 import { STYLE } from './card/styles.js';
 import { cardBody } from './card/templates/card.js';
-import { details } from './card/templates/details.js';
+import { details, sheddingDetails } from './card/templates/details.js';
 import { SAMPLE } from './card/templates/sample.js';
 import { availability, buildView } from './card/view.js';
 
@@ -27,15 +29,21 @@ export class EzGeyserCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     this._last = null;
     this._fit = { ...FIT_NONE };
-    // The details window is a native <dialog>, outside ha-card so the per-second re-render leaves it alone. HA's own
-    // dialog elements are not a public API for cards.
+    // What the card saw of gas load shedding (see trackRetry), and whether it showed it at the last render.
+    this._shedding = NOT_TRACKED;
+    this._shedShown = undefined;
+    // The details windows share a native <dialog>, outside ha-card so the per-second re-render leaves it alone. HA's own
+    // dialog elements are not a public API for cards. The live region, also outside, says when load shedding starts
+    // or ends; the countdown itself is not announced.
     this.shadowRoot.innerHTML = String(html`
       <style>${raw(STYLE)}</style>
       <ha-card></ha-card>
       <div class="sample chips-icons" aria-hidden="true">${SAMPLE}</div>
+      <div class="announce" aria-live="polite"></div>
       <dialog class="details" aria-labelledby="details-title"></dialog>`);
     this._card = this.shadowRoot.querySelector('ha-card');
     this._sample = this.shadowRoot.querySelector('.sample');
+    this._announce = this.shadowRoot.querySelector('.announce');
     this._dialog = this.shadowRoot.querySelector('dialog');
     // Fonts that load later, such as a theme's, change every width.
     this._remeasure = () => {
@@ -47,7 +55,7 @@ export class EzGeyserCard extends HTMLElement {
     this._card.addEventListener('click', (e) => this._onCardClick(e));
     this._dialog.addEventListener('click', (e) => this._onDialogClick(e));
     this._dialog.addEventListener('close', () =>
-      this._card.querySelector('[data-action="schedule"]')?.focus({ preventScroll: true }),
+      this._card.querySelector(`[data-action="${this._details}"]`)?.focus({ preventScroll: true }),
     );
 
     // A new width is measured on the next frame, so the class changes never feed back into this observer's own loop.
@@ -101,6 +109,7 @@ export class EzGeyserCard extends HTMLElement {
 
   connectedCallback() {
     this._fitLayout();
+    this._planTick();
     // Widths measured with a fallback font are wrong once the web font arrives.
     if (typeof document !== 'undefined') {
       document.fonts?.ready.then(this._remeasure);
@@ -109,6 +118,9 @@ export class EzGeyserCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    clearTimeout(this._tick);
+    // A card that comes back has not seen what happened meanwhile, so it never shows a retry it missed.
+    this._shedding = NOT_TRACKED;
     this._badgeResizeObserver?.disconnect();
     this._headerBadge = null;
     if (typeof document !== 'undefined') document.fonts?.removeEventListener('loadingdone', this._remeasure);
@@ -137,6 +149,8 @@ export class EzGeyserCard extends HTMLElement {
       this._signature = null;
       // Never display another selected device's cached readings.
       this._last = null;
+      this._shedding = NOT_TRACKED;
+      this._shedShown = undefined;
     }
   }
 
@@ -155,9 +169,17 @@ export class EzGeyserCard extends HTMLElement {
     }
     this._theme = theme;
 
-    // Only render again when something the card shows has changed.
+    // Gas load shedding follows every update, rendered or not, so the card sees each change of the flag.
     const states = Object.fromEntries(Object.entries(this._ids).map(([key, id]) => [key, hass.states[id]]));
+    const now = Date.now();
+    const { memory, retrying } = trackRetry(this._shedding, states, now);
+    this._shedding = memory;
+    this._planTick(retrying, now);
+
+    // Only render again when something the card shows has changed: an entity, or the minute of the countdown.
     const signature = JSON.stringify([
+      retrying,
+      memory.on && retryMinutes(memory.retry, now),
       dark,
       config.name,
       hass.locale,
@@ -176,11 +198,6 @@ export class EzGeyserCard extends HTMLElement {
     const shown = status.unreachable && this._last ? this._last : states;
 
     this._schedule = status.unreachable ? null : scheduleView(states.next_event, hass);
-    if (this._dialog.open) {
-      if (this._schedule) this._showDetails();
-      else this._dialog.close();
-    }
-
     const view = buildView({
       config,
       hass,
@@ -191,7 +208,14 @@ export class EzGeyserCard extends HTMLElement {
       ids: this._ids,
       last: this._last,
       schedule: this._schedule,
+      shedding: { retrying, retry: memory.retry, now },
     });
+    this._shed = view.shed;
+    if (this._dialog.open) {
+      if (this._details === 'schedule' ? this._schedule : this._shed) this._showDetails();
+      else this._dialog.close();
+    }
+    this._announceShedding(view);
     const body = String(cardBody(view));
 
     // Replacing the HTML loses focus; put it back on the same control.
@@ -207,6 +231,23 @@ export class EzGeyserCard extends HTMLElement {
         ? `[data-entity="${focused.entity}"]`
         : null;
     if (selector) this._card.querySelector(selector)?.focus({ preventScroll: true });
+  }
+
+  // Renders again when what the card shows changes on its own: the end of a retry, or the countdown's next minute. Only
+  // while connected, so a card that is not on screen keeps no timer.
+  _planTick(retrying = false, now = Date.now()) {
+    clearTimeout(this._tick);
+    const delay = this.isConnected ? nextChange(this._shedding, retrying, now) : null;
+    if (delay !== null) this._tick = setTimeout(() => this._render(), delay);
+  }
+
+  // Screen readers hear the chip's new state when load shedding starts or ends, not on the first render.
+  _announceShedding(view) {
+    const shown = Boolean(view.heat.shed);
+    if (this._shedShown !== undefined && shown !== this._shedShown && !view.stale && view.heat.known) {
+      this._announce.textContent = view.heat.activity;
+    }
+    this._shedShown = shown;
   }
 
   // Measures the natural widths once per new width or content, with every text at full length, and applies the
@@ -251,7 +292,8 @@ export class EzGeyserCard extends HTMLElement {
   _onCardClick(e) {
     // Native links keep browser keyboard, context-menu and long-press behavior, separate from HA details.
     if (e.target.closest('[data-action="device-page"]')) return;
-    if (e.target.closest('[data-action="schedule"]')) return this._openDetails();
+    if (e.target.closest('[data-action="schedule"]')) return this._openDetails('schedule');
+    if (e.target.closest('[data-action="load-shedding"]')) return this._openDetails('load-shedding');
     if (e.target.closest('[data-action="flame-history"]')) return this._openHeatHistory('gas');
     if (e.target.closest('[data-action="electric-history"]')) return this._openHeatHistory('electric');
     const button = e.target.closest('[data-entity]');
@@ -268,14 +310,20 @@ export class EzGeyserCard extends HTMLElement {
     }
   }
 
-  _openDetails() {
-    if (!this._schedule) return;
+  // Opens the next scheduled event's details window (`schedule`), or gas load shedding's (`load-shedding`).
+  _openDetails(kind = 'schedule') {
+    if (!(kind === 'schedule' ? this._schedule : this._shed)) return;
+    this._details = kind;
     this._showDetails();
     if (!this._dialog.open) this._dialog.showModal();
   }
 
   _showDetails() {
-    const content = String(details(this._schedule, this._config.show_heat_source !== false));
+    const content = String(
+      this._details === 'schedule'
+        ? details(this._schedule, this._config.show_heat_source !== false)
+        : sheddingDetails(this._shed),
+    );
     if (content !== this._detailsHtml) {
       this._detailsHtml = content;
       this._dialog.innerHTML = content;

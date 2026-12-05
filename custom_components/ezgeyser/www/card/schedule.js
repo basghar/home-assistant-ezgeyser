@@ -44,6 +44,17 @@ function hour12(hass) {
   return undefined;
 }
 
+// A clock time as the user's profile shows it, such as 7:42 PM.
+export function clockTime(date, hass) {
+  const lang = hass.locale?.language || 'en';
+  return date.toLocaleTimeString(lang, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: hour12(hass),
+    timeZone: displayZone(hass),
+  });
+}
+
 function calendarDay(date, timeZone) {
   const format = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' });
   const parts = Object.fromEntries(format.formatToParts(date).map((p) => [p.type, p.value]));
@@ -86,7 +97,7 @@ export function scheduleView(state, hass, now = new Date()) {
       ? new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(a.target_temperature)
       : null;
   const unit = hass.config?.unit_system?.temperature || '°C';
-  const time = date.toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit', hour12: hour12(hass), timeZone });
+  const time = clockTime(date, hass);
   const dateText = date.toLocaleDateString(lang, { weekday: 'short', day: 'numeric', month: 'short', timeZone });
   const day = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
 

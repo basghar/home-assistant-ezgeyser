@@ -14,13 +14,27 @@ export const FIELDS = {
   boost: 'heating_boost_mode',
   vacation: 'heating_vacation_mode',
   next_event: 'next_scheduled_event',
+  load_shedding: 'gas_load_shedding',
+  gas_retry: 'gas_retry',
+  failed_ignitions: 'gas_failed_ignitions',
+  shedding_time: 'gas_load_shedding_time',
   wifi: 'network_wifi_signal',
   cloud: 'network_cloud_connection',
   clock: 'device_clock',
 };
 
 // Added after the first releases: a card keeps working while these are missing; a missing one hides its item.
-export const OPTIONAL = new Set(['next_event', 'vacation', 'wifi', 'cloud', 'clock']);
+export const OPTIONAL = new Set([
+  'next_event',
+  'vacation',
+  'wifi',
+  'cloud',
+  'clock',
+  'load_shedding',
+  'gas_retry',
+  'failed_ignitions',
+  'shedding_time',
+]);
 
 export const BINARY = new Set([
   'top_ok',
@@ -31,6 +45,7 @@ export const BINARY = new Set([
   'element_2',
   'boost',
   'vacation',
+  'load_shedding',
   'cloud',
   'clock',
 ]);

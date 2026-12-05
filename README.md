@@ -135,6 +135,8 @@ The real card with **simulated readings**; the geysers and values are made up.
 | **Unreachable** | **Next event details** |
 | ![Master Bathroom heating on gas to a timer's 45 °C; the timer ends at 7:30 PM, shown with a clock icon, then heating turns off](assets/screenshots/timer.png) | ![Timer ends details, dark theme: today 7:30 PM, no schedule by then, so the geyser sets heating off, Gas only](assets/screenshots/timer-details.png) |
 | **Timer running** | **Timer end details**, dark theme |
+| ![Kitchen during gas load shedding on gas only: the badge says Load shedding with a struck-through flame, and the amber status chip shows the struck-through flame and 7 min to the retry](assets/screenshots/load-shedding.png) | ![Gas load shedding details, dark theme, for Upstairs heating on the electric backup: last try failed, next try in 7 minutes, heating now on the electric backup, 142 failed ignitions and 31 h 20 min in load shedding in all](assets/screenshots/load-shedding-details.png) |
+| **Gas load shedding**, nothing heats | **Load shedding details**, dark theme |
 
 Cards narrower than about 295 px stack their readings, as in the Android app, so cards side by side stay the same
 height:
@@ -166,8 +168,8 @@ setup errors. Installations without Home Assistant's `frontend` skip the card.
   and rose to full red at 60 °C. When the two readings differ, their colours are pushed one degree further apart, so even
   1 °C shows. The colours are a guide; the numbers are the reading. A grey hatched half and an amber dash mean that sensor
   reports a fault.
-- **Badge:** **All OK**, the one problem by name (**Top sensor**, **Bottom sensor**, **Weak Wi-Fi**, **Cloud
-  offline** or **Clock off**), or how many there are, such as **3 issues**; its tooltip lists them. **Weak Wi-Fi**
+- **Badge:** **All OK**, the one problem by name (**Load shedding**, **Top sensor**, **Bottom sensor**, **Weak Wi-Fi**,
+  **Cloud offline** or **Clock off**), or how many there are, such as **3 issues**; its tooltip lists them. **Weak Wi-Fi**
   means the Very weak level: a geyser sends so little that Weak still works.
 - **Right column:** the target beside a thermometer, or **Target not set** (target 0) or **Target unknown**; then the
   next scheduled event: its time, **+1** when it is tomorrow (**+2** and so on), and the temperature it sets, or
@@ -182,6 +184,11 @@ setup errors. Installations without Home Assistant's `frontend` skip the card.
   the heating source sensor: the flame for gas, the bolt for electric, both for both together, or **Unknown**; select it for
   source details. On the right are the Wi-Fi icon, whose lit arcs show the level (unlit arcs stay visible, muted), the
   cloud link and, only while it is off, the device clock; amber marks a problem.
+- **Gas load shedding** (see [Gas load shedding](#gas-load-shedding)): the badge's icon and the status chip's flame are
+  struck through. While nothing heats, the chip turns amber and its word counts down to the retry, **↻ 7 min**; while
+  the elements heat, it stays red **Heating**. When the wait ends and the geyser still wants heat, the chip says
+  **Retrying** until a flame lights, the wait starts again, or up to 10 s. Select the badge or the chip's word for
+  the retry time, what heats meanwhile, and the failed-ignition and waiting totals.
 - **Unreachable:** the last values this browser saw, muted, with the time Home Assistant last updated them. That is
   not necessarily the last successful read. A freshly opened page has no last values and shows dashes.
 - **Check entities:** the card cannot find the selected geyser's entities.

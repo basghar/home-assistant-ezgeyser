@@ -17,7 +17,7 @@
 import { FIELDS } from '../../custom_components/ezgeyser/www/card/entities.js';
 import { scheduleView } from '../../custom_components/ezgeyser/www/card/schedule.js';
 import { STYLE } from '../../custom_components/ezgeyser/www/card/styles.js';
-import { details } from '../../custom_components/ezgeyser/www/card/templates/details.js';
+import { details, sheddingDetails } from '../../custom_components/ezgeyser/www/card/templates/details.js';
 
 // Every reading below is made up. Heating states have not been captured from a real geyser, but each scene is one the
 // firmware can produce: gas heats only in source 1 or 3 and the elements only in 2 or 3, element 2 runs only with
@@ -27,11 +27,22 @@ import { details } from '../../custom_components/ezgeyser/www/card/templates/det
 // this runs on. Event times are local (capture.sh renders in Asia/Karachi) and relative to today, so "+1" stays right
 // whenever this runs. The dashboard scenes are the owner's four mockup scenarios (Dashboard card update 2); Ground Floor
 // Bathroom has no schedule.
+//
+// Gas load shedding happens only with heat demand on gas (source 1) or both together (3). Gas only, or gas + backup during
+// a power cut, heats nothing; gas + backup with mains reports electric (source 2) and heats on element 1; both together
+// heats on the elements. The scenes are the load-shedding design canvas's: A gas only, B gas + backup with mains, C gas +
+// backup in a power cut (like A, the card can't see mains), D both together, G a wait that just started, H with other
+// issues, I a timer running in vacation on the backup, J unreachable, and E the seconds of a retry, which the card shows
+// only after it saw the wait end, with demand.
 function at(days, hours, minutes = 0) {
   const date = new Date();
   date.setDate(date.getDate() + days); date.setHours(hours, minutes, 0, 0);
   return date.toISOString();
 }
+// The retry time, minutes from now; the countdown rounds up, so half a minute less shows the whole number.
+const retryIn = minutes => new Date(Date.now() + minutes * 60000).toISOString();
+const SHED = (minutes, more = {}) => ({load_shedding:'on', gas_retry:retryIn(minutes - .5), failed_ignitions:'142',
+  shedding_time:'1880', ...more});
 const EVERY_DAY = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
 const event = (target, more = {}) => ({target_temperature:target, heating_off:target === null, heating_mode:'gas_only',
   source:'gas', source_code:1, switch_over:false, repeat_days:EVERY_DAY, ...more});
@@ -74,10 +85,40 @@ const GEYSERS = {
   nursery: {name:'Nursery', values:{top:'44.0', bottom:'41.5', target:'50', source:'hybrid', source_code:3,
     burner_left:'on', burner_right:'on', element_1:'on', vacation:'on', next_event:at(1, 0, 20)},
     event:event(40, {timer_end:true})},
+  // Gas load shedding (see above).
+  lsA: {name:'Kitchen', values:{top:'46.0', bottom:'41.2', target:'55', next_event:at(0, 21, 30), ...SHED(7)},
+    event:event(55), config:ONE_ELEMENT},
+  lsB: {name:'Upstairs', values:{top:'44.8', bottom:'39.6', target:'55', source:'electric', source_code:2,
+    element_1:'on', next_event:at(0, 21, 30), ...SHED(7)}, event:event(55, {heating_mode:'gas_backup', switch_over:true}),
+    config:ONE_ELEMENT},
+  lsC: {name:'Rooftop', values:{top:'38.2', bottom:'33.0', target:'50', next_event:at(0, 22), ...SHED(4)},
+    event:event(50, {heating_mode:'gas_backup', switch_over:true}), config:ONE_ELEMENT},
+  lsD: {name:'Laundry', values:{top:'43.1', bottom:'38.4', target:'50', source:'hybrid', source_code:3,
+    element_1:'on', next_event:at(1, 6), ...SHED(7)}, event:event(50, {heating_mode:'hybrid', source:'hybrid', source_code:3})},
+  lsG: {name:'Kitchen', values:{top:'41.5', bottom:'36.8', target:'55', next_event:at(0, 21, 30), ...SHED(10)},
+    event:event(55), config:ONE_ELEMENT},
+  lsH: {name:'Porch', values:{top:'unknown', top_ok:'off', bottom:'45.5', target:'55', wifi:'very_weak',
+    next_event:at(1, 6), ...SHED(3)}, event:event(55)},
+  lsI: {name:'Master Bathroom', values:{top:'38.6', bottom:'33.2', target:'45', source:'electric', source_code:2,
+    element_1:'on', vacation:'on', next_event:at(0, 19, 30), ...SHED(5)},
+    event:event(null, {repeat_days:null, timer_end:true}), config:ONE_ELEMENT},
+  lsJ: {name:'Garage', values:{top:'36.4', bottom:'33.0', target:'45', next_event:at(1, 6, 30), ...SHED(6)},
+    event:event(45), unreachable:true},
+  // A retry: the wait ends with demand, so the card keeps the load-shedding look and says Retrying. On gas only nothing
+  // heats; on both together element 1 may carry on.
+  lsE: {name:'Kitchen', values:{top:'46.0', bottom:'41.2', target:'55', next_event:at(0, 21, 30), ...SHED(.6)},
+    event:event(55), config:ONE_ELEMENT, retrying:true},
+  lsE2: {name:'Laundry', values:{top:'43.1', bottom:'38.4', target:'50', source:'hybrid', source_code:3,
+    element_1:'on', next_event:at(1, 6), ...SHED(.6)}, event:event(50, {heating_mode:'hybrid', source:'hybrid', source_code:3}),
+    retrying:true},
   stress: {name:'Ground Floor Master Bathroom', values:{top:'88.8', bottom:'47.2', target:'72.5', source:'hybrid', source_code:3,
     boost:'on', vacation:'on', wifi:'excellent', cloud:'off', clock:'on', next_event:at(7, 12, 30)}, event:event(72.5)},
 };
 const DASHBOARD = ['upstairs','kitchen','bathroom','guest'];
+const SHEDDING = ['lsA','lsB','lsC','lsD','lsG','lsH','lsI','lsJ'];
+// The canvas's narrow widths, each a row: the countdown at its widest (G), the backup heating (B) and other issues (H).
+const SHED_WIDTHS = [296,200,156];
+const SHED_NARROW = ['lsG','lsB','lsH','lsE'].flatMap(id => SHED_WIDTHS.map(() => id));
 // Either side of the widths where the footer takes a second and a third line; one row per card.
 const FOOTER_WIDTHS = [156,170,171,200,254,255,296];
 const FOOTER_CARDS = ['kitchen','studio','porch','garage'];
@@ -93,6 +134,17 @@ const SCENES = {
   'details': {dark:false, columns:[360], cards:['upstairs'], details:true},
   'timer': {dark:false, columns:[360], cards:['timer']},
   'timer-details': {dark:true, columns:[360], cards:['timer'], details:true},
+  'load-shedding': {dark:false, columns:[360], cards:['lsA']},
+  'load-shedding-details': {dark:true, columns:[360], cards:['lsB'], details:'load-shedding'},
+  // Every load-shedding scene, the canvas's narrow widths, both retries, and the details window for each kind of heat;
+  // not in the README.
+  'shedding-check': {dark:false, columns:[345,345], cards:SHEDDING},
+  'shedding-check-dark': {dark:true, columns:[345,345], cards:SHEDDING},
+  'shedding-narrow': {dark:false, columns:SHED_WIDTHS, cards:SHED_NARROW},
+  'shedding-narrow-dark': {dark:true, columns:SHED_WIDTHS, cards:SHED_NARROW},
+  'shedding-retrying': {dark:false, columns:[345,345], cards:['lsE','lsE2'], shedSheets:true},
+  'shedding-sheets': {dark:false, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
+  'shedding-sheets-dark': {dark:true, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -125,14 +177,15 @@ const SHEETS = {
 };
 const DEFAULTS = {source:'gas', source_code:1, top_ok:'on', bottom_ok:'on', burner_left:'off', burner_right:'off',
   element_1:'off', element_2:'off', boost:'off', vacation:'off', next_event:'unknown', wifi:'good', cloud:'on',
-  clock:'off'};
-const isSensor = key => ['top','bottom','target','source','next_event','wifi'].includes(key);
+  clock:'off', load_shedding:'off', gas_retry:'unknown', failed_ignitions:'0', shedding_time:'0'};
+const isSensor = key =>
+  ['top','bottom','target','source','next_event','wifi','gas_retry','failed_ignitions','shedding_time'].includes(key);
 
-function states(id, values, override, attributes = GEYSERS[id].event) {
+function states(id, values, override, attributes = GEYSERS[id].event, changed = '2026-11-11T07:42:00') {
   const all = {...DEFAULTS, ...values};
   return Object.fromEntries(Object.entries(FIELDS).map(([key,suffix]) => [
     `${isSensor(key) ? 'sensor' : 'binary_sensor'}.${id}_${suffix}`,
-    {state:override ?? all[key], last_updated:'2026-11-11T07:42:00',
+    {state:override ?? all[key], last_updated:'2026-11-11T07:42:00', last_changed:changed,
      attributes:{...(['top','bottom','target'].includes(key) ? {unit_of_measurement:'°C'} : {}),
                  ...(key === 'source' ? {source_code:all.source_code} : {}),
                  ...(key === 'next_event' ? attributes : {})}},
@@ -206,16 +259,32 @@ async function main() {
   }
   await document.fonts.ready;
   await new Promise(resolve => setTimeout(resolve, 100));
-  // An unreachable card first sees good readings, then keeps them as last known values.
+  // An unreachable card first sees good readings, then keeps them as last known values. A retrying card first sees the
+  // wait, then its end.
   for (const [id, card] of cards) {
-    if (GEYSERS[id].unreachable) card.hass = {...hass, states:{...live, ...states(id, {}, 'unavailable')}};
+    const geyser = GEYSERS[id];
+    if (geyser.unreachable) card.hass = {...hass, states:{...live, ...states(id, {}, 'unavailable')}};
+    if (geyser.retrying) {
+      const ended = {...geyser.values, load_shedding:'off', gas_retry:'unknown'};
+      card.hass = {...hass, states:{...live, ...states(id, ended, undefined, geyser.event, new Date().toISOString())}};
+    }
   }
   await new Promise(resolve => setTimeout(resolve, 100));
+  if (scene.shedSheets) {
+    for (const [, card] of cards) {
+      if (!card._shed) continue;
+      const host = document.createElement('div');
+      host.toggleAttribute('dark', scene.dark);
+      host.attachShadow({mode:'open'}).innerHTML = `<style>${STYLE}</style>` +
+        `<dialog class="details" open style="position:static;max-height:none">${sheddingDetails(card._shed)}</dialog>`;
+      stage.append(host);
+    }
+  }
   if (scene.details) {
     // Wider than the 600 px phone breakpoint (headless Chrome windows are at least ~500 px wide anyway), so the window
     // shows centred, as on a desktop, over the card that opened it.
     stage.style.minWidth = '632px'; stage.style.minHeight = '452px';
-    cards[0][1]._openDetails();
+    cards[0][1]._openDetails(scene.details === true ? 'schedule' : scene.details);
   }
   const problems = checkLayout(cards);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;

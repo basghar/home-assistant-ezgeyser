@@ -53,7 +53,13 @@ function modeChips(view) {
 }
 
 export function rightColumn(view) {
-  if (view.stale) return html`<div class="right"><span class="line">Last known values</span></div>`;
+  if (view.stale) {
+    return html`
+      <div class="right">
+        <span class="line">Last known values</span>
+        ${view.lastShed && html`<span class="line">${icon('flameOff')}<span>Load shedding</span></span>`}
+      </div>`;
+  }
   return html`
     <div class="right">
       ${targetLine(view.target)}

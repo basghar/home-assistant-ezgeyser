@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Card: gas load shedding, as designed with the Android app. The badge says **Load shedding** with a struck-through
+  flame, or counts it among the issues, and the status chip strikes its flame: amber with the minutes to the retry
+  (**↻ 7 min**) while nothing heats, red **Heating** while the elements heat, and **Retrying** through a retry the card
+  saw, while the geyser wants heat (up to 10 s). The badge or the chip's word opens a details window with the retry
+  time, what heats meanwhile, and the failed-ignition and waiting totals. An unreachable card shows it muted under the
+  last known values. Screen readers hear when it starts and ends, not the countdown. New README screenshots.
+- Card: screen readers hear several issues as one sentence (**3 issues: gas load shedding, top sensor fault, weak
+  Wi-Fi.**), and the badge's tooltip lists them a line each.
 - Gas load shedding, from the geyser's `gas` and `lsMin` readings: **Gas load shedding** (on while the geyser waits
   10 minutes to retry gas after a failed ignition), **Gas retry** (when it tries next), and two running totals that
   survive restarts and keep long-term statistics, **Gas failed ignitions** and **Gas load shedding time** (minutes).

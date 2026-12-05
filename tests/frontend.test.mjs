@@ -8,6 +8,13 @@ import { scheduleView } from '../custom_components/ezgeyser/www/card/schedule.js
 import { STYLE } from '../custom_components/ezgeyser/www/card/styles.js';
 import { tankColors } from '../custom_components/ezgeyser/www/card/tank-colors.js';
 import { wifiIcon } from '../custom_components/ezgeyser/www/card/icons.js';
+import {
+  NOT_TRACKED,
+  RETRY_MS,
+  nextChange,
+  retryMinutes,
+  trackRetry,
+} from '../custom_components/ezgeyser/www/card/load-shedding.js';
 
 // The style rules below are checked against the CSS with its layout whitespace and comments removed.
 function minify(css) {
@@ -47,13 +54,15 @@ class Element {
           ? dialog
           : selector === '.sample'
             ? {}
-            : (this.card = {
-                innerHTML: '',
-                addEventListener(type, fn) {
-                  this[type] = fn;
-                },
-                querySelector() {},
-              }),
+            : selector === '.announce'
+              ? (this.announce = { textContent: '' })
+              : (this.card = {
+                  innerHTML: '',
+                  addEventListener(type, fn) {
+                    this[type] = fn;
+                  },
+                  querySelector() {},
+                }),
     };
   }
   toggleAttribute() {}
@@ -85,7 +94,17 @@ const API = {
   STYLE: minify(STYLE),
 };
 
-const SENSORS = ['top', 'bottom', 'target', 'source', 'next_event', 'wifi'];
+const SENSORS = [
+  'top',
+  'bottom',
+  'target',
+  'source',
+  'next_event',
+  'wifi',
+  'gas_retry',
+  'failed_ignitions',
+  'shedding_time',
+];
 // The Kitchen geyser's entity ID for each field, in hass.entities and hass.states.
 const KITCHEN = Object.fromEntries(
   Object.entries(FIELDS).map(([key, translationKey]) => [
@@ -129,6 +148,10 @@ function setup(config = {}) {
     wifi: 'good',
     cloud: 'on',
     clock: 'off',
+    load_shedding: 'off',
+    gas_retry: 'unknown',
+    failed_ignitions: '142',
+    shedding_time: '1880',
   };
   const entities = Object.fromEntries(
     Object.entries(FIELDS).map(([key, translationKey]) => [
@@ -943,10 +966,14 @@ test('the badge covers sensors and connectivity: All OK, one problem named, seve
   assert.match(t.update({ wifi: 'weak' }), /<span>All OK<\/span>/);
   assert.match(t.update({ wifi: 'good', clock: 'on' }), /<span>Clock off<\/span>/);
   const html = t.update({ top_ok: 'off', top: 'unknown', wifi: 'very_weak', cloud: 'off', clock: 'off' });
-  assert.match(html, /aria-label="3 issues: Top sensor fault, Weak Wi-Fi, Cloud offline".*<span>3 issues<\/span>/);
+  // Screen readers hear the issues as one sentence; the tooltip lists them, a line each.
+  assert.match(
+    html,
+    /aria-label="3 issues: top sensor fault, weak Wi-Fi, cloud offline\." title="Top sensor fault\nWeak Wi-Fi\nCloud offline">.*<span>3 issues<\/span>/,
+  );
   assert.match(
     t.update({ bottom_ok: 'off', bottom: 'unknown', clock: 'on' }),
-    /aria-label="5 issues: Top sensor fault, Bottom sensor fault, Weak Wi-Fi, Cloud offline, Clock off"/,
+    /aria-label="5 issues: top sensor fault, bottom sensor fault, weak Wi-Fi, cloud offline, clock off\."/,
   );
   // Unknown connectivity is no issue.
   assert.match(setup().update({ wifi: 'unknown', cloud: 'unavailable', clock: 'unknown' }), /<span>All OK<\/span>/);
@@ -1295,4 +1322,355 @@ test('device page addresses come only from a valid local HTTP root URL', () => {
   }
   const t = setup({ device_id: 'another-device' });
   assert.doesNotMatch(t.html(), /href=/);
+});
+
+// Gas load shedding. The card's clock is Date.now, set per test; the retry is at 7:42 PM UTC, the zone the setup's
+// profile shows times in.
+const NOW = Date.parse('2026-12-05T19:35:30Z');
+const RETRY = '2026-12-05T19:42:00+00:00';
+function atTime(time, fn) {
+  const real = Date.now;
+  Date.now = () => time;
+  try {
+    return fn();
+  } finally {
+    Date.now = real;
+  }
+}
+// The chip's whole element, from its opening tag to the </div> that balances it.
+function chipOf(html) {
+  const start = html.indexOf('<div class="heat-status');
+  let depth = 0;
+  for (const tag of html.slice(start).matchAll(/<\/?div\b/g))
+    if ((depth += tag[0] === '<div' ? 1 : -1) === 0) return html.slice(start, start + tag.index + 6);
+}
+const badgeOf = (html) => html.match(/<(button|div) class="badge[^]*?<\/\1>/)[0];
+// A card that sees the wait start, at NOW.
+function shedding(changes = {}) {
+  const t = setup();
+  atTime(NOW, () => t.update({ load_shedding: 'on', gas_retry: RETRY, ...changes }));
+  return t;
+}
+
+test('load shedding: the countdown rounds up like lsMin, 1 to 10, and the card renders again at its next minute', () => {
+  const minute = 60000;
+  assert.equal(retryMinutes(null, NOW), null);
+  assert.equal(retryMinutes(NOW + 10 * minute, NOW), 10);
+  assert.equal(retryMinutes(NOW + 9 * minute + 1, NOW), 10);
+  assert.equal(retryMinutes(NOW + 6.5 * minute, NOW), 7);
+  assert.equal(retryMinutes(NOW + 1, NOW), 1);
+  // A retry time just past, or one more than 10 minutes away, stays inside 1 to 10.
+  assert.equal(retryMinutes(NOW - 30000, NOW), 1);
+  assert.equal(retryMinutes(NOW + 20 * minute, NOW), 10);
+  assert.equal(nextChange({ on: true, retry: NOW + 6.5 * minute, offAt: null }, false, NOW), 30001);
+  assert.equal(nextChange({ on: true, retry: NOW + 30000, offAt: null }, false, NOW), null);
+  assert.equal(nextChange({ on: false, retry: NOW, offAt: NOW - 3000 }, true, NOW), RETRY_MS - 3000);
+  assert.equal(nextChange(NOT_TRACKED, false, NOW), null);
+});
+
+// The states trackRetry reads: the wait just ended a second ago, with a target and vacation off.
+const ended = (more = {}) => ({
+  load_shedding: { state: 'off', last_changed: new Date(NOW - 1000).toISOString() },
+  gas_retry: { state: 'unknown' },
+  target: { state: '55', attributes: { unit_of_measurement: '°C' } },
+  vacation: { state: 'off' },
+  burner_left: { state: 'off' },
+  burner_right: { state: 'off' },
+  ...more,
+});
+const waiting = trackRetry(
+  NOT_TRACKED,
+  ended({ load_shedding: { state: 'on' }, gas_retry: { state: '2026-12-05T19:35:29Z' } }),
+  NOW - 2000,
+).memory;
+
+test('Retrying starts only when the card saw the wait end, with heat demand', () => {
+  const started = trackRetry(waiting, ended(), NOW);
+  assert.equal(started.retrying, true);
+  assert.deepEqual(started.memory, { on: false, retry: Date.parse('2026-12-05T19:35:29Z'), offAt: NOW - 1000 });
+  // Never after a page load, nor after a reconnect: the card did not see the flag go off itself.
+  assert.equal(trackRetry(NOT_TRACKED, ended(), NOW).retrying, false);
+  const lost = trackRetry(waiting, ended({ load_shedding: { state: 'unavailable' } }), NOW).memory;
+  assert.deepEqual(lost, NOT_TRACKED);
+  assert.equal(trackRetry(lost, ended(), NOW).retrying, false);
+  // No demand, no retry: target 0 (in either unit) or unknown, or vacation without a timer.
+  const fahrenheitZero = { state: '32', attributes: { unit_of_measurement: '°F' } };
+  for (const target of [{ state: '0', attributes: {} }, fahrenheitZero, { state: 'unknown', attributes: {} }])
+    assert.equal(trackRetry(waiting, ended({ target }), NOW).retrying, false, target.state);
+  assert.equal(trackRetry(waiting, ended({ vacation: { state: 'on' } }), NOW).retrying, false);
+  // A running timer heats in vacation (the next event is its end).
+  const timer = { state: '2026-12-05T20:00:00Z', attributes: { timer_end: true } };
+  assert.equal(trackRetry(waiting, ended({ vacation: { state: 'on' }, next_event: timer }), NOW).retrying, true);
+  const schedule = { ...timer, attributes: { timer_end: false } };
+  assert.equal(trackRetry(waiting, ended({ vacation: { state: 'on' }, next_event: schedule }), NOW).retrying, false);
+  // The flag's own change time counts, never a future one; without one, the time the card saw it.
+  const future = { state: 'off', last_changed: new Date(NOW + 5000).toISOString() };
+  assert.equal(trackRetry(waiting, ended({ load_shedding: future }), NOW).memory.offAt, NOW);
+  assert.equal(trackRetry(waiting, ended({ load_shedding: { state: 'off' } }), NOW).memory.offAt, NOW);
+  // A flag that went off more than 10 s ago, seen only now (a background tab), is no retry.
+  const old = { state: 'off', last_changed: new Date(NOW - RETRY_MS).toISOString() };
+  assert.equal(trackRetry(waiting, ended({ load_shedding: old }), NOW).retrying, false);
+});
+
+test('Retrying ends at once on a flame, the wait returning, demand going, or 10 s, and stays ended', () => {
+  const { memory } = trackRetry(waiting, ended(), NOW);
+  const next = (more, time = NOW + 500) => trackRetry(memory, ended(more), time);
+  // 1. A flame sensor reads on: normal gas heating. Ended for good, even when the flame goes again.
+  for (const burner of ['burner_left', 'burner_right']) {
+    const flame = next({ [burner]: { state: 'on' } });
+    assert.equal(flame.retrying, false, burner);
+    assert.equal(flame.memory.offAt, null);
+    assert.equal(trackRetry(flame.memory, ended(), NOW + 600).retrying, false);
+  }
+  // 2. The wait returns: a new countdown from its new retry time.
+  const again = next({ load_shedding: { state: 'on' }, gas_retry: { state: '2026-12-05T19:45:31Z' } });
+  assert.equal(again.retrying, false);
+  assert.deepEqual(again.memory, { on: true, retry: Date.parse('2026-12-05T19:45:31Z'), offAt: null });
+  // 3. Demand goes: target 0, or vacation on without a timer; it does not resume when demand returns.
+  const off = next({ target: { state: '0', attributes: {} } });
+  assert.equal(off.retrying, false);
+  assert.equal(trackRetry(off.memory, ended(), NOW + 600).retrying, false);
+  assert.equal(next({ vacation: { state: 'on' } }).retrying, false);
+  // 4. 10 s after the flag went off (at NOW - 1000).
+  assert.equal(next({}, NOW - 1000 + RETRY_MS - 1).retrying, true);
+  assert.equal(next({}, NOW - 1000 + RETRY_MS).retrying, false);
+});
+
+test('load shedding with nothing heating (A, C, G): the badge names it and the amber chip counts down', () => {
+  const t = shedding();
+  const html = t.html();
+  assert.equal(
+    badgeOf(html).replace(/<svg[^]*<\/svg>/, ''),
+    '<button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Gas load shedding. Retrying in 7 minutes, at 7:42 PM." title="Gas load shedding · retry 7:42 PM (in 7 min)"><span>Load shedding</span></button>',
+  );
+  // The badge's icon is the flame struck through.
+  assert.match(badgeOf(html), /<path d="M12 10\.941c[^"]*M3 3l18 18"\/>/);
+  const chip = chipOf(html);
+  assert.match(
+    chip,
+    /^<div class="heat-status tint-shed" role="group" aria-label="Not heating\. Gas unavailable, retrying in 7 minutes\.">/,
+  );
+  assert.match(chip, /<svg class="heat gas  shed"[^]*<path class="strike" d="M5\.5 2\.5 18\.5 15\.5"\/>/);
+  assert.doesNotMatch(chip, /class="heat electric[^"]*shed/);
+  // The word opens the details; the countdown keeps "10 min" beside it for the layout rules to measure.
+  assert.match(
+    chip,
+    /<button class="state-text entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Open gas load shedding details" title="Not heating\. Gas unavailable, retrying in 7 minutes\."><span class="activity shed countdown"><svg class="icon"[^]*?<\/svg><span class="minutes"><span>7 min<\/span><span class="widest">10 min<\/span><\/span><\/span><\/button><\/div>$/,
+  );
+  // The mode pill is unchanged.
+  assert.match(html, /class="mode entity-button" data-entity="source" aria-label="Mode: gas only/);
+  // G: a wait that just started; and the last minute is singular.
+  atTime(NOW, () => t.update({ gas_retry: '2026-12-05T19:45:30+00:00' }));
+  assert.match(t.html(), /retrying in 10 minutes\.[^]*<span>10 min<\/span>/);
+  atTime(NOW, () => t.update({ gas_retry: '2026-12-05T19:36:00+00:00' }));
+  assert.match(t.html(), /aria-label="Gas load shedding\. Retrying in 1 minute, at 7:36 PM\."/);
+  assert.match(t.html(), /aria-label="Not heating\. Gas unavailable, retrying in 1 minute\."/);
+  // The countdown follows the clock, with no change of state.
+  atTime(NOW, () => t.update({ gas_retry: RETRY }));
+  atTime(NOW + 60000, () => t.card._render());
+  assert.match(t.html(), /retrying in 6 minutes\./);
+});
+
+test('load shedding while the elements heat (B, D, I): the chip stays red Heating with the flame struck through', () => {
+  const t = shedding({ source: 'electric', element_1: 'on' });
+  let chip = chipOf(t.html());
+  assert.match(
+    chip,
+    /^<div class="heat-status tint-heating" role="group" aria-label="Heating with electric backup\. Gas unavailable, retrying in 7 minutes\.">/,
+  );
+  assert.match(chip, /class="heat gas  shed"[^]*class="strike"/);
+  assert.match(chip, /data-action="load-shedding"[^>]*><span class="activity heating">Heating<\/span><\/button>/);
+  assert.doesNotMatch(chip, /tint-shed|countdown/);
+  assert.match(t.html(), /<span>Load shedding<\/span>/);
+  // D: both together.
+  chip = chipOf(atTime(NOW, () => t.update({ source: 'hybrid' })));
+  assert.match(chip, /aria-label="Heating on electric\. Gas is waiting: retrying in 7 minutes\."/);
+});
+
+test('load shedding among other issues (H) is counted and listed first; unreachable (J) mutes it', () => {
+  const t = shedding({ top_ok: 'off', top: 'unknown', wifi: 'very_weak' });
+  let html = t.html();
+  assert.match(
+    badgeOf(html),
+    /^<button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="3 issues: gas load shedding, top sensor fault, weak Wi-Fi\." title="Gas load shedding \(retry 7:42 PM\)\nTop sensor fault\nWeak Wi-Fi">/,
+  );
+  assert.match(badgeOf(html), /M12 3L2 21h20L12 3Z[^]*<span>3 issues<\/span>/);
+  // The chip keeps the countdown, so the time survives the badge.
+  assert.match(chipOf(html), /tint-shed[^]*<span>3 min|<span>7 min/);
+  // J: the last known values, muted, with no countdown or amber.
+  const j = shedding();
+  html = atTime(NOW, () => j.update({ top: 'unavailable' }));
+  assert.match(
+    badgeOf(html),
+    /^<div class="badge warning" role="img" aria-label="Unreachable\. Last known: gas load shedding\." title="Unreachable">/,
+  );
+  assert.match(
+    html,
+    /<div class="right"><span class="line">Last known values<\/span><span class="line"><svg class="icon"[^]*?M3 3l18 18"\/><\/svg><span>Load shedding<\/span><\/span><\/div>/,
+  );
+  assert.doesNotMatch(html, /tint-shed|countdown|heat-status|data-action="load-shedding"/);
+});
+
+test('missing load-shedding entities just hide what they show', () => {
+  // Without the binary sensor the card shows no load shedding, whatever the others say.
+  const t = setup();
+  const entities = Object.fromEntries(
+    Object.entries(t.card._hass.entities).filter(([, e]) => e.translation_key !== 'gas_load_shedding'),
+  );
+  t.card.hass = { ...t.card._hass, entities };
+  assert.equal(t.card._ids.load_shedding, null);
+  const html = atTime(NOW, () => t.update({ gas_retry: RETRY }));
+  assert.match(html, /<span>All OK<\/span>/);
+  assert.doesNotMatch(html, /shed|Load shedding|load-shedding/);
+  // Without a retry time: no countdown or clock time, and no Next try row; without the totals, no total rows.
+  const u = shedding({ gas_retry: 'unknown', failed_ignitions: 'unavailable' });
+  for (const key of ['shedding_time']) delete u.card._hass.states[u.card._ids[key]];
+  u.card._signature = null;
+  atTime(NOW, () => u.card._render());
+  assert.match(badgeOf(u.html()), /aria-label="Gas load shedding\." title="Gas load shedding"/);
+  assert.match(
+    chipOf(u.html()),
+    /^<div class="heat-status tint-shed" role="group" aria-label="Not heating\. Gas unavailable\.">/,
+  );
+  assert.doesNotMatch(chipOf(u.html()), /state-text|min/);
+  u.card._openDetails('load-shedding');
+  assert.match(u.card.dialog.innerHTML, /<p class="when">Kitchen<\/p>/);
+  assert.doesNotMatch(u.card.dialog.innerHTML, /Next try|Failed ignitions|Time in load shedding|class="row total"/);
+});
+
+test('the badge or the chip opens the load shedding details: next try, what heats, and the lifetime totals', () => {
+  const t = shedding();
+  const click = (selector) => t.card.card.click({ target: { closest: (s) => (s === selector ? {} : null) } });
+  click('[data-action="load-shedding"]');
+  const dialog = t.card.dialog;
+  assert.equal(dialog.open, true);
+  let sheet = dialog.innerHTML;
+  assert.match(sheet, /<h2 id="details-title">Gas load shedding<\/h2>/);
+  assert.match(sheet, /<p class="when">Kitchen · last try failed 7:32 PM<\/p>/);
+  assert.match(sheet, /<div class="row"><dt>Next try<\/dt><dd>7:42 PM · in 7 min<\/dd><\/div>/);
+  assert.match(
+    sheet,
+    /<dt>Heating now<\/dt><dd><span class="heat-mode"><svg class="shed"[^]*?<\/svg><\/span>Nothing<\/dd><dd class="hint">No heat until a try lights\. The geyser can’t sense gas, so it tries again every 10 minutes\.<\/dd>/,
+  );
+  assert.match(
+    sheet,
+    /<div class="row total"><dt>Failed ignitions<span class="hint">All time<\/span><\/dt><dd>142<\/dd><\/div><div class="row total"><dt>Time in load shedding<span class="hint">All time<\/span><\/dt><dd>31 h 20 min<\/dd><\/div>/,
+  );
+  // B: the backup takes over (struck flame, arrow, bolt), and the window follows the states while open.
+  sheet = atTime(
+    NOW,
+    () => t.update({ source: 'electric', element_1: 'on', shedding_time: '45.4' }) && dialog.innerHTML,
+  );
+  assert.match(
+    sheet,
+    /<svg class="shed"[^]*<svg class="join"[^]*<svg class="electric on"[^]*<\/span>Electric backup<\/dd>/,
+  );
+  assert.match(sheet, /The elements heat while gas waits\. At 7:42 PM it switches back to gas and tries again\./);
+  assert.match(sheet, /<dd>45 min<\/dd>/);
+  // D: both together.
+  sheet = atTime(NOW, () => t.update({ source: 'hybrid' }) && dialog.innerHTML);
+  assert.match(
+    sheet,
+    /<\/span>Electric<\/dd><dd class="hint">The elements heat while gas waits\. At 7:42 PM it tries gas again\./,
+  );
+  assert.doesNotMatch(sheet, /class="join"/);
+  // History opens the binary sensor; closing returns focus to whatever opened it.
+  dialog.on.click({
+    target: { closest: (s) => (s === '[data-entity]' ? { dataset: { entity: 'load_shedding' } } : null) },
+  });
+  assert.equal(dialog.open, false);
+  assert.equal(t.card.event.detail.entityId, t.card._ids.load_shedding);
+  // The window closes once load shedding is over (here with no demand, so no retry).
+  click('[data-action="load-shedding"]');
+  atTime(NOW, () => t.update({ target: '0' }));
+  atTime(NOW + 1000, () => t.update({ load_shedding: 'off', gas_retry: 'unknown' }));
+  assert.equal(dialog.open, false);
+  // The event window still opens as before.
+  click('[data-action="schedule"]');
+  assert.equal(dialog.open, false);
+});
+
+test('the card shows Retrying only for a retry it saw, for up to 10 s, and announces only entering or leaving', () => {
+  // A card's first render announces nothing, even during load shedding.
+  const first = setup();
+  first.card._shedShown = undefined;
+  atTime(NOW, () => first.update({ load_shedding: 'on', gas_retry: RETRY }));
+  assert.equal(first.card.announce.textContent, '');
+  // Entering is announced politely, with the chip's phrase; the countdown never is, nor is Retrying.
+  const t = shedding({ gas_retry: '2026-12-05T19:35:31+00:00' });
+  assert.equal(t.card.announce.textContent, 'Not heating. Gas unavailable, retrying in 1 minute.');
+  // The wait ends with demand: the load-shedding look stays, with Retrying.
+  const off = new Date(NOW + 1000).toISOString();
+  t.card._hass.states[t.card._ids.load_shedding].last_changed = off;
+  let html = atTime(NOW + 1500, () => t.update({ load_shedding: 'off', gas_retry: 'unknown' }));
+  assert.match(
+    badgeOf(html),
+    /aria-label="Gas load shedding\. Retrying gas ignition\." title="Gas load shedding · retrying"><svg[^]*<span>Load shedding<\/span>/,
+  );
+  assert.match(
+    chipOf(html),
+    /^<div class="heat-status tint-shed" role="group" aria-label="Retrying gas ignition\.">[^]*class="strike"[^]*<span class="activity shed">Retrying<\/span><\/button><\/div>$/,
+  );
+  t.card._openDetails('load-shedding');
+  assert.match(t.card.dialog.innerHTML, /last try failed 7:25 PM[^]*<dt>Next try<\/dt><dd>Retrying<\/dd>/);
+  assert.equal(t.card.announce.textContent, 'Not heating. Gas unavailable, retrying in 1 minute.');
+  // 10 s after the flag went off it ends: Idle and All OK, announced; the window closes.
+  html = atTime(NOW + 1000 + RETRY_MS, () => (t.card._render(), t.html()));
+  assert.match(html, /<span>All OK<\/span>[^]*aria-label="Idle"/);
+  assert.equal(t.card.announce.textContent, 'Idle');
+  assert.equal(t.card.dialog.open, false);
+  // A flame ends it at once, as normal gas heating.
+  const f = shedding({ gas_retry: '2026-12-05T19:35:31+00:00' });
+  atTime(NOW + 1500, () => f.update({ load_shedding: 'off', gas_retry: 'unknown' }));
+  assert.match(f.html(), /Retrying/);
+  html = atTime(NOW + 2500, () => f.update({ burner_left: 'on', burner_right: 'on' }));
+  assert.match(chipOf(html), /^<div class="heat-status tint-heating" role="group" aria-label="Heating">/);
+  assert.doesNotMatch(html, /shed|Retrying|Load shedding/);
+  // A failed retry: the wait returns with a new countdown.
+  html = atTime(NOW + 3500, () =>
+    f.update({ burner_left: 'off', burner_right: 'off', load_shedding: 'on', gas_retry: '2026-12-05T19:45:34+00:00' }),
+  );
+  assert.match(chipOf(html), /<span>10 min<\/span>/);
+  // Without demand the end of a wait is no retry: Idle at once.
+  const k = shedding();
+  atTime(NOW, () => k.update({ target: '0' }));
+  html = atTime(NOW + 1000, () => k.update({ load_shedding: 'off', gas_retry: 'unknown' }));
+  assert.doesNotMatch(html, /Retrying|Load shedding/);
+  // A page opened during a retry shows none.
+  const fresh = setup();
+  assert.doesNotMatch(
+    atTime(NOW, () => fresh.update({ load_shedding: 'off' })),
+    /Retrying/,
+  );
+  // A card that comes back after being away has not seen the change.
+  const away = shedding();
+  away.card.disconnectedCallback();
+  assert.doesNotMatch(
+    atTime(NOW + 1000, () => away.update({ load_shedding: 'off', gas_retry: 'unknown' })),
+    /Retrying/,
+  );
+});
+
+test('the countdown is measured at its widest, "10 min", so the word never comes and goes with the minutes', () => {
+  const { api } = setup();
+  assert.match(api.STYLE, /\.minutes\{display:inline-grid;font-variant-numeric:tabular-nums\}/);
+  assert.match(api.STYLE, /\.minutes>\*\{grid-area:1 \/ 1\}/);
+  assert.match(api.STYLE, /\.widest\{display:none;visibility:hidden\}/);
+  assert.match(api.STYLE, /\.measure \.widest\{display:inline\}/);
+  // Amber and its divider from the existing warning tokens; the tint, like the red one, never changes the chip's size.
+  assert.match(api.STYLE, /\.tint-shed\{background:var\(--warn-bg\);border-color:transparent;color:var\(--warn\)\}/);
+  assert.match(
+    api.STYLE,
+    /\.tint-shed \.state-text\{border-left-color:color-mix\(in srgb,var\(--warn\) 30%,transparent\)\}/,
+  );
+  assert.match(api.STYLE, /\.gas\.shed\{color:var\(--warn\)\}/);
+  // The widest countdown chip is 124.4 px with Roboto, 6.2 px more than Heating's 118.2: it keeps its word on a 156 px
+  // card's own line (126 px), and drops it whole at 296 and 200 px, as Heating does (these are the measured widths).
+  const fit = (m) => api.fitLayout({ sampleLeft: 113, sampleRight: 144, sampleFooter: 230, sampleStart: 175, ...m });
+  const step = (width, footer, stateWord) =>
+    fit({ width, left: 113, right: 148, footer, stateWord, modeWord: 46, status: 60, mode: 85 }).footerStep;
+  // On three lines the footer's first line is the chip alone.
+  assert.equal(step(126, 124.4 + 60 + 85, 57.4), 0);
+  assert.equal(step(126, 118.2 + 60 + 85, 51.2), 0);
+  assert.equal(step(124, 124.4 + 60 + 85, 57.4), 1);
 });
