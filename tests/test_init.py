@@ -70,11 +70,14 @@ async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 def _answer(
     aioclient_mock: AiohttpClientMocker,
     quick_status: bytes | None = QUICK_STATUS,
-    data: bytes = DATA,
+    data: bytes | None = DATA,
     schedules: bytes | None = b"[]",
 ) -> None:
     aioclient_mock.clear_requests()
-    aioclient_mock.get(f"http://{HOST}/data", content=data)
+    if data is None:
+        aioclient_mock.get(f"http://{HOST}/data", exc=TimeoutError())
+    else:
+        aioclient_mock.get(f"http://{HOST}/data", content=data)
     aioclient_mock.get(f"http://{HOST}/cloudStatus", content=CLOUD_STATUS)
     if quick_status is None:
         aioclient_mock.get(f"http://{HOST}/quickStatus", exc=TimeoutError())
@@ -305,6 +308,22 @@ async def test_next_event_attributes_carry_the_schedule_settings(
         "source_code": 1,
         "switch_over": False,
         "repeat_days": ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
+        "timer_end": False,
+    }
+
+    # A timer's end with the firmware's defaults: heating off, gas, no switch-over, no days.
+    coordinator.next_event = NextEvent(at, 0.0, 1, False, timer_end=True)
+    coordinator.async_update_listeners()
+    attributes = hass.states.get(entity_id).attributes
+    assert {key: attributes[key] for key in NEXT_EVENT_ATTRIBUTES} == {
+        "target_temperature": None,
+        "heating_off": True,
+        "heating_mode": "gas_only",
+        "source": "gas",
+        "source_code": 1,
+        "switch_over": False,
+        "repeat_days": None,
+        "timer_end": True,
     }
 
     coordinator.next_event = NextEvent(at, 0.0, 2, True, (False, True, False, False, False, False, True))
@@ -471,6 +490,152 @@ async def test_a_failed_or_unreadable_schedules_read_keeps_the_last_schedules(
     _answer(geyser, _status(now=_device_now(after=60)), schedules=b"[]")
     await _tick(hass, freezer, 60)
     assert hass.states.get(event).state == STATE_UNKNOWN
+
+
+NEXT_EVENT = "sensor.kitchen_next_scheduled_event"
+# 09:00 sets 45 °C on gas, 18:00 sets 60 °C, every day.
+TIMER_SCHEDULES = json.dumps(
+    [
+        {
+            "isEnabled": True,
+            "repetitionIsEnabled": True,
+            "start": start,
+            "weekdays": [True] * 7,
+            "targetVariables": [
+                {"targetVariableId": "temperatureTarget", "value": target},
+                {"targetVariableId": "source", "value": 1},
+            ],
+        }
+        for start, target in (("09:00", 45), ("18:00", 60))
+    ]
+).encode()
+
+
+def _data(preset_timer: int | None) -> bytes:
+    return json.dumps({**json.loads(DATA), "presetTimer": preset_timer}).encode()
+
+
+def _shown(device_seconds: int) -> str:
+    """A device-clock time as the next event's state: the same wall time in Home Assistant's zone."""
+    wall = datetime.fromtimestamp(device_seconds, UTC).replace(tzinfo=dt_util.get_default_time_zone())
+    return wall.astimezone(UTC).isoformat()
+
+
+class TimerGeyser:
+    """A geyser running one timer that expires at `expiry` (device-clock seconds), read every second."""
+
+    def __init__(self, hass: HomeAssistant, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory) -> None:
+        self.hass, self.geyser, self.freezer = hass, geyser, freezer
+        self.expiry = 0
+        self.flag = 1
+        self.data_reads = 0
+        self.rows: list[tuple[str, Any]] = []
+
+        def record(event: Event[EventStateChangedData]) -> None:
+            new_state = event.data["new_state"]
+            if event.data["entity_id"] == NEXT_EVENT and new_state is not None:
+                self.rows.append((new_state.state, new_state.attributes.get("timer_end")))
+
+        hass.bus.async_listen("state_changed", record)
+
+    async def poll(self, data: bytes | None = DATA, seconds: int = 1) -> None:
+        for _ in range(seconds):
+            now = _device_now()
+            left = self.expiry - now
+            remaining = 0 if left <= 0 else max(1, left // 60)
+            status = _status(now=now, remaining=remaining, timer=self.flag if remaining else 0)
+            _answer(self.geyser, status, data=data, schedules=TIMER_SCHEDULES)
+            await _tick(self.hass, self.freezer)
+            self.data_reads += sum(str(call[1]) == f"http://{HOST}/data" for call in self.geyser.mock_calls)
+
+
+async def _timer_setup(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> TimerGeyser:
+    freezer.move_to("2026-11-11 20:00:00+00:00")  # Wednesday, 12:00 in the tests' US/Pacific
+    _answer(geyser, _status(now=_device_now(after=0)), schedules=TIMER_SCHEDULES)
+    await _setup(hass, entry)
+    assert hass.states.get(NEXT_EVENT).state == "2026-11-12T02:00:00+00:00"  # 18:00
+    return TimerGeyser(hass, geyser, freezer)
+
+
+@pytest.mark.parametrize("flag", [1, 0])
+async def test_a_running_timer_is_the_next_event_from_one_data_read_without_history_churn(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory, flag: int
+) -> None:
+    # `timer` is 0 for an expiry over 7 days ahead, but schedules wait all the same: `remaining` alone counts.
+    timer = await _timer_setup(hass, entry, geyser, freezer)
+    timer.flag = flag
+    timer.expiry = _device_now() + 30 * 60 - 7  # 12:29:54
+    await timer.poll(_data(timer.expiry))
+    assert timer.data_reads == 1
+    state = hass.states.get(NEXT_EVENT)
+    assert state.state == _shown(timer.expiry)
+    # 09:00 is the latest entry at or before the end, so it applies again when the timer ends.
+    assert (state.attributes["timer_end"], state.attributes["target_temperature"]) == (True, 45.0)
+    assert len(state.attributes["repeat_days"]) == 7
+
+    # Six minutes of readings, the minutes counting down: no new row, and only the identity check reads `/data`.
+    await timer.poll(_data(timer.expiry), seconds=360)
+    assert timer.data_reads == 2
+    assert timer.rows == [(_shown(timer.expiry), True)]
+
+    # The timer ends: the next schedule entry again.
+    timer.expiry = 0
+    await timer.poll()
+    assert timer.rows[-1] == ("2026-11-12T02:00:00+00:00", False)
+    assert len(timer.rows) == 2
+
+
+# No `presetTimer`, 0, null, a body that is not the geyser's `/data`, an end far from `remaining`, a timeout.
+@pytest.mark.parametrize("data", [DATA, _data(0), _data(None), b"[1]", "inconsistent", None])
+async def test_without_a_usable_preset_timer_the_end_is_estimated_once_and_corrected_by_the_next_check(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    geyser: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    data: bytes | str | None,
+) -> None:
+    timer = await _timer_setup(hass, entry, geyser, freezer)
+    timer.expiry = _device_now() + 30 * 60 - 7
+    first = _data(timer.expiry + 600) if data == "inconsistent" else data
+    assert not isinstance(first, str)
+    # The device clock at that reading plus 29 whole minutes. A failed or garbled read is no missed poll.
+    estimate = _shown(_device_now() + 29 * 60)
+    await timer.poll(first)
+    assert hass.states.get(NEXT_EVENT).state == estimate
+
+    # Kept, not recomputed every reading, until the 5-minute identity check reads the real end.
+    await timer.poll(_data(timer.expiry), seconds=240)
+    assert hass.states.get(NEXT_EVENT).state == estimate
+    await timer.poll(_data(timer.expiry), seconds=120)
+    assert timer.rows == [(estimate, True), (_shown(timer.expiry), True)]
+
+
+async def test_a_new_timer_reads_data_again_and_a_timer_at_startup_needs_no_second_read(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    timer = await _timer_setup(hass, entry, geyser, freezer)
+    timer.expiry = _device_now() + 10 * 60
+    await timer.poll(_data(timer.expiry), seconds=5)
+    # Restarted for longer (`remaining` rises), then for less (it no longer fits the end kept).
+    for minutes in (40, 5):
+        timer.expiry = _device_now() + minutes * 60 + 30
+        await timer.poll(_data(timer.expiry), seconds=5)
+        assert hass.states.get(NEXT_EVENT).state == _shown(timer.expiry)
+    assert timer.data_reads == 3
+
+    # Home Assistant starts while a timer runs: setup's identity check already read the end.
+    await hass.config_entries.async_unload(entry.entry_id)
+    _answer(geyser, _status(now=_device_now(after=0), remaining=4), data=_data(timer.expiry))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert [str(call[1]) for call in geyser.mock_calls] == [
+        f"http://{HOST}/data",
+        f"http://{HOST}/quickStatus",
+        f"http://{HOST}/api/schedules",
+    ]
+    assert hass.states.get(NEXT_EVENT).state == _shown(timer.expiry)
 
 
 LOAD_SHEDDING_ENTITY_IDS = (

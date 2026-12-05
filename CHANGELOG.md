@@ -22,6 +22,13 @@
   vacation mode, elements only on electric or Both together, and Boost only with both elements on.
 - Card: remove the ⓘ button from the header. The main reading opens the same details, so the box-and-gear device page
   action is now the only one after the badge.
+- **Next scheduled event** follows a running timer. The geyser applies no schedule while a timer runs, so the event is
+  now the timer's end, with what applies then: the latest entry for that day that started by then, or the geyser's
+  defaults (heating off, gas, no switch-over; `repeat_days` `null`). A new `timer_end` attribute is `true` for it. The
+  end is the geyser's `presetTimer` from `GET /data`, read once per new timer (or its clock plus the minutes left),
+  so the sensor changes only when a timer starts, its end is corrected, or it ends.
+- Card: a timer's end shows a clock instead of the calendar, and its details window says **Timer ends** and what the
+  schedule, or no schedule, sets then. New README screenshots of both.
 
 ## 0.6.10 (2026-11-15)
 

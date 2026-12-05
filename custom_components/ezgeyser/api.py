@@ -93,8 +93,12 @@ class GeyserClient:
     async def schedules(self) -> bytes:
         return await self._get(SCHEDULES_PATH)
 
+    async def data(self) -> bytes:
+        """`GET /data`, unparsed: the identity, and the running timer's end (`parse_preset_timer`)."""
+        return await self._get(DATA_PATH)
+
     async def identity(self) -> Identity:
-        return parse_identity(await self._get(DATA_PATH))
+        return parse_identity(await self.data())
 
     async def probe(self) -> Identity:
         """Identify a geyser the way the Android app does: `/cloudStatus` must parse, then `/data` must name a host.
@@ -207,6 +211,18 @@ def parse_identity(body: bytes) -> Identity:
         sw_version=_text(raw, "ver"),
         hw_version=_text(raw, "hw"),
     )
+
+
+def parse_preset_timer(body: bytes) -> int | None:
+    """`/data.presetTimer`: the running timer's end in device-clock seconds (like `/quickStatus.now`), 0 without one.
+
+    Leniently: None when it is missing or not a whole number, since the identity in the same body must still count.
+    """
+    try:
+        value = _object(body).get("presetTimer")
+    except NotAGeyser:
+        return None
+    return value if type(value) is int else None
 
 
 def parse_cloud_status(body: bytes) -> None:

@@ -372,6 +372,52 @@ test('the details window shows the heating mode as its glyph and name, then what
   t.card._openDetails();
   assert.match(t.card.dialog.innerHTML, /<dt>Heating mode<\/dt><dd>Gas<\/dd>/);
 });
+test("a running timer's end shows the timer clock, the same time, badge and value, and says Timer ends", () => {
+  const t = setup();
+  const clock = 'M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 7v5l3 3';
+  const calendar = 'M11.795 21H5a2';
+  const open = () => {
+    t.card.card.click({ target: { closest: (selector) => (selector === '[data-action="schedule"]' ? {} : null) } });
+    return t.card.dialog.innerHTML;
+  };
+  // With no entry started by then that day, the geyser's defaults: heating off on gas, no days.
+  const defaults = { ...EVENT, target_temperature: null, heating_off: true, repeat_days: null, timer_end: true };
+  let html = t.update({ next_event: tomorrowAtSix() }, defaults);
+  const line = html.slice(
+    html.indexOf('data-action="schedule"'),
+    html.indexOf('</button>', html.indexOf('data-action="schedule"')),
+  );
+  assert.ok(line.includes(clock) && !line.includes(calendar));
+  assert.match(
+    line,
+    /6:00 AM<\/span><span class="day-badge" aria-hidden="true">\+1<\/span><span class="quiet" aria-hidden="true">→<\/span><span class="value" aria-hidden="true">Off/,
+  );
+  assert.match(line, /aria-label="Timer ends tomorrow at 6:00 AM, heating off"/);
+  assert.match(line, /title="Timer ends tomorrow 6:00 AM: heating off, Gas only"/);
+  assert.doesNotMatch(line, /Next scheduled event/);
+  let dialog = open();
+  assert.match(dialog, /<h2 id="details-title">Timer ends<\/h2>/);
+  assert.match(dialog, /Tomorrow · .* · 6:00 AM<\/p><p class="then">No schedule by then, so the geyser sets:<\/p>/);
+  assert.match(dialog, /<dt>Target<\/dt><dd>Heating off<\/dd>/);
+  assert.match(dialog, /<span aria-hidden="true">Gas only<\/span>/);
+  assert.doesNotMatch(dialog, /Repeats|Next scheduled event/);
+
+  // The schedule entry that applies when it ends, with its temperature and days.
+  html = t.update({ next_event: tomorrowAtSix() }, { ...EVENT, timer_end: true });
+  assert.match(html, /→<\/span><span class="value" aria-hidden="true">60°/);
+  assert.match(html, /aria-label="Timer ends tomorrow at 6:00 AM, target 60 degrees"/);
+  dialog = open();
+  assert.match(dialog, /<p class="then">Then the schedule sets:<\/p>/);
+  assert.match(dialog, /<dt>Target<\/dt><dd>60 °C<\/dd>/);
+  assert.match(dialog, /<dt>Repeats<\/dt><dd>Every day<\/dd>/);
+
+  // A normal schedule event keeps the calendar, its heading and no extra line.
+  html = t.update({ next_event: tomorrowAtSix() }, { ...EVENT, timer_end: false });
+  assert.ok(html.includes(calendar) && !html.includes(clock));
+  dialog = open();
+  assert.match(dialog, /<h2 id="details-title">Next scheduled event<\/h2>/);
+  assert.doesNotMatch(dialog, /class="then"|Timer ends/);
+});
 test('the heat-source rows can be turned off for a single-source geyser', () => {
   const t = setup({ show_heat_source: false });
   assert.match(
@@ -951,9 +997,9 @@ test('the Wi-Fi icon always draws the dot and three arcs, lighting 3, 2, 1 or no
   assert.match(api.STYLE, /--on-primary:#FFFFFF/);
   assert.match(api.STYLE, /--on-primary:#13285E/);
 });
-test('the card shows no timer, and Heating is in the primary text colour', () => {
+test('the card shows no timer countdown, and Heating is in the primary text colour', () => {
   const t = setup();
-  // The timer entity stays in the integration; the card neither reads nor shows it.
+  // The timer entity stays in the integration; the card neither reads nor shows it (only the next event's timer_end).
   assert.equal(t.api.FIELDS.timer, undefined);
   const html = t.update({ burner_left: 'on', burner_right: 'on' });
   assert.doesNotMatch(html, /timer|left<|M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 7v5l3 3/);

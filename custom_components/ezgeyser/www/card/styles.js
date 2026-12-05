@@ -665,6 +665,9 @@ dialog.details::backdrop {
   margin: 4px 0 12px;
   color: var(--secondary);
 }
+.then {
+  margin: 0 0 8px;
+}
 .sheet dl {
   margin: 0;
   border-top: 1px solid var(--line);

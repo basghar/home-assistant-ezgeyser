@@ -97,7 +97,7 @@ For a geyser named **Kitchen**:
 | `sensor.kitchen_gas_retry` | When the geyser will next try gas; unknown while it is not waiting. |
 | `sensor.kitchen_gas_failed_ignitions` | Failed ignitions counted so far. |
 | `sensor.kitchen_gas_load_shedding_time` | Minutes spent waiting to retry gas so far. |
-| `sensor.kitchen_next_scheduled_event` | When the next enabled schedule starts: see [Next scheduled event](#next-scheduled-event). |
+| `sensor.kitchen_next_scheduled_event` | When the next enabled schedule starts, or a running timer ends: see [Next scheduled event](#next-scheduled-event). |
 | `sensor.kitchen_network_wi_fi_signal` | **Excellent** (−50 dBm or stronger), **Good** (to −60), **Fair** (to −70), **Weak** (to −80) or **Very weak**. |
 | `binary_sensor.kitchen_network_cloud_connection` | **Connected** / **Disconnected**: the geyser's link to the ezGeyser cloud, which the official app uses. |
 | `binary_sensor.kitchen_device_clock` | **Problem** / **OK**: whether the geyser's clock is off; see [Next scheduled event](#next-scheduled-event). |
@@ -131,8 +131,10 @@ The real card with **simulated readings**; the geysers and values are made up.
 | **Idle** | **Heating on gas**, dark theme |
 | ![Laundry heating on both electric elements with Boost](assets/screenshots/electric-heating.png) | ![Guest Bathroom heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline, dark theme](assets/screenshots/sensor-fault.png) |
 | **Heating on the elements** | **Three issues**, dark theme |
-| ![Garage unreachable, with muted last known values](assets/screenshots/unreachable.png) | ![Next scheduled event details: today 9:30 PM, target 55 °C, heating mode Gas + backup, weekdays](assets/screenshots/details.png) |
+| ![Garage unreachable, with muted last known values](assets/screenshots/unreachable.png) | ![Next scheduled event details: today 9:30 PM, target 55 °C, heating mode Gas + backup, every day](assets/screenshots/details.png) |
 | **Unreachable** | **Next event details** |
+| ![Master Bathroom heating on gas to a timer's 45 °C; the timer ends at 7:30 PM, shown with a clock icon, then heating turns off](assets/screenshots/timer.png) | ![Timer ends details, dark theme: today 7:30 PM, no schedule by then, so the geyser sets heating off, Gas only](assets/screenshots/timer-details.png) |
+| **Timer running** | **Timer end details**, dark theme |
 
 Cards narrower than about 295 px stack their readings, as in the Android app, so cards side by side stay the same
 height:
@@ -169,7 +171,8 @@ setup errors. Installations without Home Assistant's `frontend` skip the card.
   means the Very weak level: a geyser sends so little that Weak still works.
 - **Right column:** the target beside a thermometer, or **Target not set** (target 0) or **Target unknown**; then the
   next scheduled event: its time, **+1** when it is tomorrow (**+2** and so on), and the temperature it sets, or
-  **Off**. Select it for its [details](#next-scheduled-event). **Boost** and **Vacation** appear as pills while on.
+  **Off**; a clock instead of the calendar marks a running timer's end. Select it for its
+  [details](#next-scheduled-event). **Boost** and **Vacation** appear as pills while on.
 - **Footer:** the status chip starts with the flame for the burner, whose two bars are its two sides, and the bolt for
   the electric elements, one bar each. A filled icon means the flag is on, an outline means off, and dimmed means
   unknown. After a divider it says **Heating**, on a slight red, when both flame sensors or either electric element
@@ -278,10 +281,16 @@ valve, and setting the target to 0 or cancelling the timer also ends a wait.
 
 Schedules are read once a minute and edited only in the official ezGeyser app; after a failed or unreadable read, the
 last schedules read are kept. The device clock is taken as local wall time, so Home Assistant must use the geyser's time
-zone. A clock more than two minutes off (**Device clock** shows **Problem**), or an empty schedule or one that cannot be
-interpreted, makes the event unavailable. Weekday flags start on Sunday, as in the Android app; a schedule runs only on
-its flagged days, as the geyser does. The event shows the scheduled wall time, as Android does; small differences
-between the device clock and Home Assistant do not shift the displayed time.
+zone. A clock more than two minutes off (**Device clock** shows **Problem**), a schedule that cannot be interpreted, or
+an empty one without a running timer, makes the event unavailable. Weekday flags start on Sunday, as in the Android
+app; a schedule runs only on its flagged days, as the geyser does. The event shows the scheduled wall time, as Android
+does; small differences between the device clock and Home Assistant do not shift the displayed time.
+
+While a timer runs, the geyser applies no schedule, so the event is the timer's end. Then the geyser applies the latest
+entry for that day that started by then, or, with none, its defaults: heating off, gas, no switch-over. Nothing carries
+over from the day before. The end is the geyser's own (`presetTimer` from `GET /data`, read once per new timer), or, if
+that is missing or does not fit the minutes left, its clock plus those minutes until the next 5-minute check corrects it.
+So the event changes only when a timer starts, its end is corrected, or it ends.
 
 Selecting the event on the card opens a window with what that schedule sets; **History** there opens the sensor. The
 same values are the sensor's attributes, each `null` when the schedule leaves it out or there is no event:
@@ -293,7 +302,8 @@ same values are the sensor's attributes, each `null` when the schedule leaves it
 | `heating_mode` | `gas_only`, `gas_backup`, `electric_only`, `electric_backup` or `hybrid`: `source` and `switch_over` as one choice; `null` for an unknown source. With a backup, electric takes over while gas fails, or gas during a power cut. A schedule without switch-over reads as off. |
 | `source`, `source_code` | As for the heating source sensor. |
 | `switch_over` | The raw switch-over flag behind `heating_mode`. |
-| `repeat_days` | The days it runs on, `sunday` to `saturday`. |
+| `repeat_days` | The days it runs on, `sunday` to `saturday`; `null` for the defaults after a timer. |
+| `timer_end` | `true` when the event is a running timer's end, `false` for a schedule. |
 
 ## Safety
 

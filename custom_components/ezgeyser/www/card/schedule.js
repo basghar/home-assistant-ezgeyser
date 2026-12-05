@@ -1,4 +1,6 @@
-// The next scheduled event: what the card's line and the details window say about it.
+// The next scheduled event: what the card's line and the details window say about it. While a timer runs, schedules
+// wait, so the event is the timer's end (`timer_end`) with the entry that applies then, or the geyser's defaults
+// (heating off on gas, with no `repeat_days`).
 
 // The integration's `heating_mode` values: the name beside the glyph, the words a screen reader says instead of the "+",
 // and what the mode does. The same words as the Android app.
@@ -88,6 +90,10 @@ export function scheduleView(state, hass, now = new Date()) {
   const dateText = date.toLocaleDateString(lang, { weekday: 'short', day: 'numeric', month: 'short', timeZone });
   const day = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
 
+  const timerEnd = a.timer_end === true;
+  const defaults = timerEnd && !Array.isArray(a.repeat_days);
+  const event = timerEnd ? 'Timer ends' : 'Next scheduled event';
+  const lead = timerEnd ? `Timer ends ${day.toLowerCase()}` : day;
   const goal = off ? 'heating off' : target !== null ? `${target} ${unit}` : 'no target';
   const spokenGoal = off ? 'heating off' : target !== null ? `target ${target} degrees` : 'no target';
   // The heating mode; without one, the source, the code the integration cannot name, or Unknown.
@@ -110,9 +116,14 @@ export function scheduleView(state, hass, now = new Date()) {
     time,
     mode,
     source,
+    timerEnd,
+    // When the timer ends, the defaults apply if no entry has started by then that day; they have no days.
+    defaults,
+    title: event,
+    then: timerEnd && (defaults ? 'No schedule by then, so the geyser sets:' : 'Then the schedule sets:'),
     when: `${day} · ${dateText} · ${time}`,
     repeats: repeatText(Array.isArray(a.repeat_days) ? a.repeat_days : null, lang),
-    spoken: `Next scheduled event ${day.toLowerCase()} at ${time}, ${spokenGoal}`,
-    summary: (showSource) => `${day} ${time}: ${goal}${showSource ? `, ${mode ? mode.name : source}` : ''}`,
+    spoken: `${event} ${day.toLowerCase()} at ${time}, ${spokenGoal}`,
+    summary: (showSource) => `${lead} ${time}: ${goal}${showSource ? `, ${mode ? mode.name : source}` : ''}`,
   };
 }

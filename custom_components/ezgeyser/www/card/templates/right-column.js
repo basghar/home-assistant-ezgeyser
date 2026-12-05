@@ -14,7 +14,8 @@ const targetLine = (target) => html`
     }
   </button>`;
 
-// "6:00 AM [+1] → 60°", "→ Off" for an event that turns heating off, or "No schedule".
+// "6:00 AM [+1] → 60°", "→ Off" for an event that turns heating off, or "No schedule". A running timer's end has the
+// timer's clock instead of the calendar.
 function scheduleLine(schedule, hasEntity, showSource) {
   if (!schedule) {
     const none = html`${icon('calendarOff')}<span>No schedule</span>`;
@@ -28,7 +29,7 @@ function scheduleLine(schedule, hasEntity, showSource) {
   return html`
     <button class="line entity-button" data-action="schedule" aria-haspopup="dialog" aria-label="${schedule.spoken}"
             title="${schedule.summary(showSource)}">
-      ${icon('calendarClock')}
+      ${icon(schedule.timerEnd ? 'clock' : 'calendarClock')}
       <span aria-hidden="true">${schedule.time}</span>
       ${schedule.days > 0 && html`<span class="day-badge" aria-hidden="true">+${schedule.days}</span>`}
       ${value && html`<span class="quiet" aria-hidden="true">→</span><span class="value" aria-hidden="true">${value}</span>`}

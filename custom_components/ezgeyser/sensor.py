@@ -54,6 +54,7 @@ NEXT_EVENT_ATTRIBUTES = (
     "source_code",
     "switch_over",
     "repeat_days",
+    "timer_end",
 )
 # The schedule's weekday flags, Sunday first: the order the Android app assumes, not yet verified on a device.
 WEEKDAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
@@ -233,7 +234,8 @@ class NextEventSensor(EzGeyserEntity, SensorEntity):
 
         `target_temperature` is in Home Assistant's temperature unit and None when the event turns heating off
         (`heating_off`) or names no target. `heating_mode` is `source` and `switch_over` as one choice. `repeat_days`
-        lists the days the entry runs on; its Sunday-first order is unverified.
+        lists the days the entry runs on; its Sunday-first order is unverified. `timer_end` is true when the event is a
+        running timer's end, with the entry that applies then, or the firmware's defaults (`repeat_days` None).
         """
         event = self.coordinator.next_event
         if event is None:
@@ -253,6 +255,7 @@ class NextEventSensor(EzGeyserEntity, SensorEntity):
             "source_code": event.source_code,
             "switch_over": event.switch_over,
             "repeat_days": days,
+            "timer_end": event.timer_end,
         }
 
 

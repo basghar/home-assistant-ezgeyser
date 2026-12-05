@@ -1,4 +1,5 @@
-// The next scheduled event's details window, a native <dialog> outside the card.
+// The next scheduled event's details window, a native <dialog> outside the card. For a timer's end it says so, then
+// what applies when it ends.
 import { html } from '../html.js';
 import { heatModeGlyph, icon } from '../icons.js';
 
@@ -27,14 +28,15 @@ export function details(schedule, showSource) {
   return html`
     <div class="sheet" tabindex="-1" autofocus>
       <header>
-        <h2 id="details-title">Next scheduled event</h2>
+        <h2 id="details-title">${schedule.title}</h2>
         <button class="icon-button" data-close aria-label="Close">${icon('close')}</button>
       </header>
       <p class="when">${schedule.when}</p>
+      ${schedule.then && html`<p class="then">${schedule.then}</p>`}
       <dl>
         ${row('Target', target)}
         ${showSource && modeRow(schedule)}
-        ${row('Repeats', schedule.repeats)}
+        ${!schedule.defaults && row('Repeats', schedule.repeats)}
       </dl>
       <footer>
         <button class="text-button" data-entity="next_event">History</button>

@@ -1,6 +1,6 @@
 """Polls one geyser's `/quickStatus` every second, and checks now and then that the same geyser still answers."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import Any, override
@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import now as local_now, utcnow
 
-from .api import GeyserClient, GeyserError, Identity, QuickStatus
+from .api import GeyserClient, GeyserError, Identity, QuickStatus, parse_identity, parse_preset_timer
 from .const import (
     BACKOFF_SECONDS,
     DOMAIN,
@@ -20,7 +20,15 @@ from .const import (
     TOLERATED_FAILURES,
 )
 from .load_shedding import LoadSheddingTracker
-from .schedule import NextEvent, clock_off, next_event, parse_schedules
+from .schedule import (
+    TIMER_TOLERANCE,
+    NextEvent,
+    clock_off,
+    device_wall_clock,
+    next_event,
+    parse_schedules,
+    preset_end,
+)
 from .smoothing import TemperatureFilter, WifiRssiFilter
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +60,12 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self.next_event: NextEvent | None = None
         # Whether the device clock was off when the last answer arrived; None when the geyser sent no clock.
         self.clock_off: bool | None = None
+        # The running timer's end on the device's wall clock, kept from when it was first seen; None without a timer.
+        self.timer_end: datetime | None = None
+        self._remaining = 0
+        # `/data.presetTimer` from the last `/data` read, and whether no poll has used it yet.
+        self._preset_timer: int | None = None
+        self._preset_unused = False
         # The smoothed tank temperatures the temperature sensors show, by sensor key; `data` keeps the raw readings.
         self._filters = {"temperature_top": TemperatureFilter(), "temperature_bottom": TemperatureFilter()}
         self.temperatures: dict[str, float | None] = dict.fromkeys(self._filters)
@@ -88,9 +102,12 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
                 # A timeout or a garbled body is a struggling geyser, not an empty schedule (that reads as `[]`). The
                 # identity check, not this read, catches another device at the address.
                 _LOGGER.debug("Keeping the last schedules read: %s", error)
+        await self._follow_timer(status)
         now = local_now()
         self.clock_off = clock_off(status.clock, now)
-        self.next_event = next_event(self.schedules, status.clock, now) if self.schedules is not None else None
+        self.next_event = (
+            next_event(self.schedules, status.clock, now, self.timer_end) if self.schedules is not None else None
+        )
         at = time.monotonic()
         self.wifi_rssi = self._rssi_filter.update(status.rssi, at)
         self.load_shedding.update(status.gas, status.ls_min, at, utcnow())
@@ -103,14 +120,49 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self.update_interval = POLL_INTERVAL
         return status
 
+    async def _follow_timer(self, status: QuickStatus) -> None:
+        """Keep the running timer's end, so the next event changes only when a timer starts, its end is corrected, or
+        it ends, never with every minute of `remaining`.
+
+        A new timer (one appears, `remaining` rises, or it no longer fits the end kept) reads `/data` once for the exact
+        end, unless this poll's identity check just did. Without an exact end, the device clock plus `remaining` is kept
+        until the next identity check corrects it.
+        """
+        remaining = status.remaining or 0
+        device_now = device_wall_clock(status.clock)
+        if remaining <= 0:
+            self.timer_end = None
+        elif device_now is not None:
+            estimate = device_now + timedelta(minutes=remaining)
+            new = (
+                self.timer_end is None
+                or remaining > self._remaining
+                or abs(self.timer_end - estimate) > TIMER_TOLERANCE
+            )
+            if new and not self._preset_unused:
+                try:
+                    await self._check_identity()
+                except GeyserError as error:
+                    _LOGGER.debug("Estimating the timer's end: %s", error)
+                    self._preset_timer = None
+            if new or self._preset_unused:
+                exact = preset_end(self._preset_timer, remaining, status.clock)
+                if exact is not None or new:
+                    self.timer_end = exact or estimate
+        self._remaining = remaining
+        self._preset_unused = False
+
     async def _check_identity(self) -> None:
-        """Make sure the geyser that was added is the one answering at its address."""
-        identity = await self.client.identity()
+        """Make sure the geyser that was added is the one answering at its address, and note its timer's end."""
+        body = await self.client.data()
+        identity = parse_identity(body)
         if identity.mac != self.config_entry.data[CONF_MAC]:
             # Not tolerated like a missed read: these readings would belong to another device.
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="wrong_device")
         self.identity = identity
         self._identity_due = utcnow() + IDENTITY_CHECK_INTERVAL
+        self._preset_timer = parse_preset_timer(body)
+        self._preset_unused = True
 
 
 def _cannot_connect(error: GeyserError) -> UpdateFailed:
