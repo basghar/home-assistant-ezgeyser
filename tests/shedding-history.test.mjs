@@ -3,7 +3,21 @@ import assert from 'node:assert/strict';
 import {
   DAYS_SHOWN,
   HISTORY_KEYS,
+  OUTCOME_LABELS,
+  calendarDay,
+  dayLabel,
+  dayStart,
   dayWindows,
+  episodesIn,
+  minutesIn,
+  overlap,
+  percent,
+  shownMinutes,
+  shownSpan,
+  spokenDuration,
+  stripRows,
+  summary,
+  timeRange,
   findEpisodes,
   historyRequest,
   overviewView,
@@ -192,6 +206,8 @@ test('a single wait that the retry lights is one lit episode', () => {
       failed: 1,
       tries: 2,
       outcome: 'lit',
+      waitStarts: [at(8, 6, 48)],
+      litAt: at(8, 6, 58, 4),
     },
   ]);
 });
@@ -266,6 +282,8 @@ test('waits the poll sees end for a few seconds join into one episode', () => {
       failed: 3,
       tries: 3,
       outcome: 'stopped',
+      waitStarts: [at(8, 9, 0), at(8, 9, 10, 4), at(8, 9, 20, 3)],
+      litAt: null,
     },
   ]);
 });
@@ -315,7 +333,17 @@ test('a wait still on at the end of the history is ongoing until now', () => {
     burner_right: flameOff,
   };
   assert.deepEqual(findEpisodes(series, NOW), [
-    { start: at(8, 9, 41), end: NOW, lastWaitEnd: NOW, waits: 2, failed: 3, tries: 3, outcome: 'ongoing' },
+    {
+      start: at(8, 9, 41),
+      end: NOW,
+      lastWaitEnd: NOW,
+      waits: 2,
+      failed: 3,
+      tries: 3,
+      outcome: 'ongoing',
+      waitStarts: [at(8, 9, 41), at(8, 9, 51, 3)],
+      litAt: null,
+    },
   ]);
 });
 
@@ -591,8 +619,9 @@ test('with no time without gas in the shown days, there is no total', () => {
   const empty = view([]);
   assert.deepEqual([empty.totalMs, empty.total], [0, null]);
   const blink = { start: at(8, 7, 0), end: at(8, 7, 0, 20), waits: 1, failed: 1, tries: 1, outcome: 'stopped' };
+  // Both ends show 7:00, so no whole minute passed; the spoken day still says at least a minute.
   const short = view([blink]);
-  assert.deepEqual([short.totalMs, short.total], [20000, null]);
+  assert.deepEqual([short.totalMs, short.total], [0, null]);
   assert.equal(short.rows[0].spoken, 'Today, 1 load shedding episode, 1 minute without gas');
 });
 
@@ -627,4 +656,47 @@ test('the overview works from the history to the words', () => {
     ],
   );
   assert.equal(total, '42 min');
+});
+
+test('a duration agrees with the clock times shown, whatever the seconds', () => {
+  // 2:47:05 – 2:50:55 PM reads "2:47 – 2:50 PM": 3 minutes, not the 3.8 that rounds to 4.
+  const episode = { start: at(8, 14, 47, 5), end: at(8, 14, 50, 55), waits: 1, failed: 1, tries: 2, outcome: 'lit' };
+  const later = NOW + 6 * 36e5;
+  const { rows, total, totalMs } = overviewView({ episodes: [episode], days: DAYS, now: later, hass: HASS });
+  assert.deepEqual(
+    rows[0].episodes.map((e) => [plain(e.range), e.duration]),
+    [['2:47 – 2:50 PM', '3 min']],
+  );
+  assert.deepEqual([total, totalMs], ['3 min', 3 * 60000]);
+  assert.equal(rows[0].spoken, 'Today, 1 load shedding episode, 3 minutes without gas');
+  // 2:47:55 – 2:48:05 PM is under a minute but crosses one: 1 min, as both ends say.
+  assert.equal(shownMinutes({ ...episode, start: at(8, 14, 47, 55), end: at(8, 14, 48, 5) }), 1);
+  // An ongoing episode counts whole minutes to now, which may be later than its end.
+  const ongoing = { ...episode, start: at(8, 9, 41, 50), end: at(8, 10, 0), outcome: 'ongoing' };
+  assert.equal(shownMinutes(ongoing, at(8, 10, 13, 59)), 32);
+  assert.deepEqual(shownSpan(ongoing, at(8, 10, 13, 59)), { start: at(8, 9, 41), end: at(8, 10, 13) });
+  assert.equal(shownMinutes(ongoing), 19);
+});
+
+test('the shared helpers are exported for the details', () => {
+  assert.equal(calendarDay(at(8, 0, 0), 'Asia/Karachi'), Date.UTC(2026, 11, 8));
+  assert.equal(calendarDay(at(7, 23, 59, 59), 'Asia/Karachi'), Date.UTC(2026, 11, 7));
+  assert.equal(dayStart(Date.UTC(2026, 11, 8), 'Asia/Karachi'), at(8, 0, 0));
+  assert.equal(overlap(0, 10, 5, 20), 5);
+  assert.equal(overlap(0, 10, 10, 20), 0);
+  assert.deepEqual(OUTCOME_LABELS, { lit: 'Lit', stopped: 'Stopped trying', ongoing: 'Ongoing' });
+  const lit = { start: at(8, 6, 48), end: at(8, 6, 58), waits: 1, failed: 1, tries: 2, outcome: 'lit' };
+  assert.equal(plain(timeRange(lit, HASS)), '6:48 – 6:58 AM');
+  assert.equal(summary(lit, 'en'), '2 tries · 1 failed');
+  assert.equal(spokenDuration(61), '1 hour 1 minute');
+  assert.equal(percent(12.345), '12.35%');
+  assert.equal(dayLabel(DAYS[1], NOW, 'en', 'Asia/Karachi'), 'Mon 7');
+  assert.equal(dayLabel(DAYS[0], NOW, 'en', 'Asia/Karachi'), 'Today');
+  // Episodes inside a window: overlapping it, or starting in it.
+  const before = { start: at(5, 20, 0), end: at(5, 20, 10) };
+  const into = { start: at(5, 23, 0), end: at(6, 0, 20) };
+  assert.deepEqual(episodesIn([before, into, lit], DAYS[2].start, DAYS[0].end), [into, lit]);
+  assert.equal(minutesIn([into, lit], DAYS[2].start, DAYS[0].end), 30);
+  // The overview's rows are the strip rows.
+  assert.deepEqual(stripRows({ episodes: design, days: DAYS, now: NOW, hass: HASS }), view(design).rows);
 });

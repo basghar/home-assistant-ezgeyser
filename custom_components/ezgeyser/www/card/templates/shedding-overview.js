@@ -1,13 +1,15 @@
 // The gas load shedding card's markup. `model` comes from the card (shedding-card.js): the header, then either a
-// message (loading, history unavailable, missing entities) or the day rows from overviewView() and the footer.
+// message (loading, history unavailable, missing entities) or the day rows from overviewView() and the footer with the
+// History button, which opens the details window (shedding-details.js). The details reuse the strip, badge and icons.
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 
 const CHEVRON_DOWN = 'M6 9l6 6l6-6';
 const CHEVRON_UP = 'M6 15l6-6l6 6';
-const OUTCOME_ICONS = { lit: HEAT_GLYPHS.gas, stopped: PATHS.flameOff, ongoing: PATHS.retry };
+export const CHEVRON_RIGHT = 'M9 6l6 6l-6 6';
+export const OUTCOME_ICONS = { lit: HEAT_GLYPHS.gas, stopped: PATHS.flameOff, ongoing: PATHS.retry };
 
-const svg = (path, className, width = 2) => html`
+export const svg = (path, className, width = 2) => html`
   <svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}"
        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
 
@@ -15,7 +17,7 @@ const svg = (path, className, width = 2) => html`
 export const panelId = (key) => `episodes-${key}`;
 
 // While the load shedding flag is on. A narrow card shows its icon only, so it names itself.
-const BADGE = html`
+export const BADGE = html`
   <span class="badge" role="img" aria-label="Load shedding" title="Load shedding">
     ${svg(PATHS.flameOff, 'badge-icon')}<span>Load shedding</span>
   </span>`;
@@ -29,7 +31,7 @@ const header = ({ name, shedding }) => html`
     ${shedding && BADGE}
   </div>`;
 
-const strip = (row) => html`
+export const strip = (row) => html`
   <span class="strip" aria-hidden="true">
     <span class="track">
       <span class="grid" style="left: 25%"></span>
@@ -87,6 +89,9 @@ const AXIS = html`
 const footer = ({ total, days }) => html`
   <div class="footer">
     <div class="total">${total ? html`<strong>${total}</strong> without gas` : 'No load shedding'} · ${days} days</div>
+    <button type="button" class="history-button" data-action="history" aria-haspopup="dialog">
+      History${svg(CHEVRON_RIGHT, 'history-icon')}
+    </button>
   </div>`;
 
 export function sheddingCard(model) {

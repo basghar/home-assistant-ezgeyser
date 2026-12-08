@@ -188,7 +188,31 @@ it takes a whole section's width.
 - **Tap a day** to list its episodes, newest first: the times, how long each lasted, the tries, and how it ended:
   **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating was turned off), or
   **Ongoing**. Tap it again to close it.
-- **Footer:** the total time without gas over the 3 days.
+- **Footer:** the total time without gas over the 3 days, and **History ›**, which opens the history below.
+
+#### Load shedding history
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>7 days</b><br><img src="assets/screenshots/load-shedding-history.png" width="393" alt="Load shedding history, 7 days: tiles for 7 episodes (1 ongoing), 32 tries, 4 h 25 min without gas and a longest episode of 1 h 30 min; a strip per day with its tries; then the episodes, newest first"></td>
+    <td width="50%" align="center"><b>Dark</b><br><img src="assets/screenshots/load-shedding-history-dark.png" width="393" alt="The same load shedding history in the dark theme"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: header and range side by side, the four tiles in a row, the day strips beside the episode list"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 11:02 AM, first try failed; ended 12:32 PM, lit; lasted 1 h 30 min; 10 tries, 9 failed, each with its time; History and Close buttons"></td>
+  </tr>
+</table>
+
+**History ›** opens one geyser's load shedding history full screen:
+
+- **Range:** **Today**, **7 days**, **30 days**, or **Custom** dates. The arrows step back and forward.
+- **Tiles:** the episodes, the tries, the time without gas and the longest episode.
+- **By day:** up to 7 days, a strip per day like the card's, with the tries. Longer ranges have a bar per day of
+  time without gas. Days older than the recorded history are marked **No history**.
+- **Episodes:** newest first. Tap one to see when each try failed and when the flame lit. Its **History** button
+  opens Home Assistant's History page for that time.
 
 An episode runs from the first failed ignition until the flame lights, the geyser stops trying, or now. Its tries are
 the failed ignitions plus the one that lit. The card reads Home Assistant's recorded history (the recorder keeps 10

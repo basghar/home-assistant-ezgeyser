@@ -5,6 +5,11 @@
 // The history is fetched when the card first has hass and its config, when the device or the day changes, on
 // reconnect, and every 15 minutes; between fetches each hass update adds the live states (withLive). It renders again
 // once a minute while on screen (the now marker and an ongoing episode's duration), and only when the markup changed.
+//
+// The footer's History button opens the details window: a full-screen native <dialog> outside ha-card, with the
+// episode window as a second <dialog> over it. The window fetches its own range (7 days when it opens) when it opens and
+// when the range changes, refreshes every 15 minutes, adds the live states while the range includes today, and drops
+// its data when it closes.
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -19,7 +24,22 @@ import {
   toSeries,
   withLive,
 } from './shedding-history.js';
+import {
+  EPISODES_SHOWN,
+  atToday,
+  customRange,
+  detailsRequest,
+  detailsView,
+  episodeDetails,
+  historyStart,
+  presetRange,
+  rangeWindows,
+  shiftRange,
+} from './shedding-details.js';
+import { DETAILS_STYLE } from './shedding-details-styles.js';
 import { SHEDDING_STYLE } from './shedding-styles.js';
+import { detailsContent, detailsControls } from './templates/shedding-details.js';
+import { episodeWindow } from './templates/shedding-episode.js';
 import { sheddingCard } from './templates/shedding-overview.js';
 
 export const CARD_TYPE = 'ezgeyser-load-shedding-card';
@@ -58,9 +78,32 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this.shadowRoot.innerHTML = String(html`<style>${raw(SHEDDING_STYLE)}</style><ha-card></ha-card>`);
-    this._card = this.shadowRoot.querySelector('ha-card');
+    // The windows are outside ha-card, so the card's re-renders leave them alone. The details sheet takes the first
+    // focus, so its close button isn't highlighted on open.
+    this.shadowRoot.innerHTML = String(html`
+      <style>${raw(SHEDDING_STYLE + DETAILS_STYLE)}</style>
+      <ha-card></ha-card>
+      <dialog class="history" aria-labelledby="history-title">
+        <div class="frame">
+          <div class="sheet" tabindex="-1" autofocus><div class="controls"></div><div class="content"></div></div>
+        </div>
+      </dialog>
+      <dialog class="episode-window" aria-labelledby="episode-title"></dialog>`);
+    const find = (selector) => this.shadowRoot.querySelector(selector);
+    this._card = find('ha-card');
+    this._window = find('dialog.history');
+    this._controls = find('.controls');
+    this._content = find('.content');
+    this._episodeWindow = find('dialog.episode-window');
     this._card.addEventListener('click', (e) => this._onClick(e));
+    this._window.addEventListener('click', (e) => this._onWindowClick(e));
+    this._window.addEventListener('input', (e) => this._onDateInput(e));
+    this._window.addEventListener('change', (e) => this._onDateInput(e));
+    this._window.addEventListener('close', () => this._onWindowClose());
+    this._episodeWindow.addEventListener('click', (e) => this._onEpisodeClick(e));
+    this._episodeWindow.addEventListener('close', () => this._onEpisodeClose());
+    this._details = null;
+    this._detailsToken = 0;
     this._onReady = () => this._fetch();
     this._connected = false;
     this._fetchToken = 0;
@@ -119,6 +162,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     clearTimeout(this._refresh);
     clearTimeout(this._tick);
     this._watchConnection();
+    this._closeWindow();
   }
 
   // Data
@@ -132,6 +176,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._lastFetch = 0;
     this._open = null;
     clearTimeout(this._refresh);
+    this._closeWindow();
   }
 
   // The geyser's entities, then the first fetch or the live states, then the render. hass.entities is the entity
@@ -148,6 +193,15 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       if (key !== this._key) {
         this._key = key;
         this._forget();
+      }
+    }
+    // The details window's history follows the live states too, while its range includes today.
+    const details = this._details;
+    if (details?.series && details.live) {
+      const series = withLive(details.series, this._historyIds, hass.states);
+      if (series !== details.series) {
+        details.series = series;
+        details.version++;
       }
     }
     if (this._usable() && this._fetchedDay === null) this._fetch();
@@ -262,6 +316,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const shedding = hass.states?.[this._ids?.load_shedding]?.state === 'on';
     const name = this._name();
     const zone = displayZone(hass);
+    this._renderWindow({ now, shedding, name, zone });
     // Hass updates come many times a second; work the view out again only when something it shows can have changed.
     const signature = JSON.stringify([
       state,
@@ -298,13 +353,277 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   // Actions
 
-  // One day open at a time; tapping the open day closes it.
+  // One day open at a time; tapping the open day closes it. History opens the details window.
   _onClick(e) {
+    if (e.target.closest?.('[data-action="history"]')) return this._openWindow();
     const button = e.target.closest?.('[data-day]');
     if (!button) return;
     const key = button.dataset.day;
     this._open = this._open === key ? null : key;
     this._update();
+  }
+
+  // The details window
+
+  // Opens on the last 7 days. `range` is what it shows; `series` its history, null until the first reply; `draft` the
+  // custom panel's dates while it is open; `episode` the key of the episode whose window is open.
+  _openWindow() {
+    if (!this._hass || !this._usable()) return;
+    const range = presetRange('week', Date.now(), displayZone(this._hass));
+    this._details = { range, series: null, failed: false, version: 0, showAll: false, draft: null, episode: null };
+    this._controlsHtml = this._contentHtml = this._episodeHtml = null;
+    this._windowSignature = null;
+    this._fetchWindow();
+    this._renderWindow();
+    if (!this._window.open) this._window.showModal();
+  }
+
+  // Shows another range: a new fetch, with the loading state until its reply.
+  _showRange(range) {
+    const details = this._details;
+    if (!details) return;
+    const same = ['preset', 'from', 'to'].every((key) => range[key] === details.range[key]);
+    details.draft = null;
+    if (!same) {
+      Object.assign(details, { range, series: null, failed: false, showAll: false });
+      details.version++;
+      this._fetchWindow();
+    }
+    this._renderWindow();
+  }
+
+  _fetchWindow() {
+    const details = this._details;
+    const hass = this._hass;
+    if (!details || !hass) return;
+    const token = ++this._detailsToken;
+    const ids = this._historyIds;
+    const now = Date.now();
+    const zone = displayZone(hass);
+    details.windows = rangeWindows(details.range, zone);
+    details.live = atToday(details.range, now, zone);
+    clearTimeout(this._detailsRefresh);
+    this._detailsRefresh = setTimeout(() => this._fetchWindow(), REFRESH_MS);
+    let request;
+    let message;
+    try {
+      message = detailsRequest(Object.values(ids).filter(Boolean), details.windows, now);
+      request = Promise.resolve(hass.callWS(message));
+    } catch (error) {
+      request = Promise.reject(error);
+    }
+    request.then(
+      (response) => {
+        // A reply for an earlier range, or for a window since closed, is dropped.
+        if (token !== this._detailsToken || this._details !== details) return;
+        let series = toSeries(response, ids);
+        if (details.live) series = withLive(series, ids, this._hass.states);
+        details.series = series;
+        details.since = historyStart(series, Date.parse(message.start_time));
+        details.failed = false;
+        details.version++;
+        this._renderWindow();
+      },
+      () => {
+        if (token !== this._detailsToken || this._details !== details) return;
+        // A failed refresh keeps the history the window already has.
+        details.failed = !details.series;
+        details.version++;
+        this._renderWindow();
+      },
+    );
+  }
+
+  // Renders the window's two parts and the episode window, each written only when its markup changed.
+  _renderWindow(context) {
+    const details = this._details;
+    if (!details || !this._hass) return;
+    const hass = this._hass;
+    const now = context?.now ?? Date.now();
+    const zone = context?.zone ?? displayZone(hass);
+    const shedding = context?.shedding ?? hass.states?.[this._ids?.load_shedding]?.state === 'on';
+    const name = context?.name ?? this._name();
+    // A new day: a range that ended today moves on with it (a custom one keeps its dates), with a new fetch.
+    if (details.live && !atToday(details.range, now, zone)) {
+      const { preset } = details.range;
+      const range = preset === 'custom' ? details.range : presetRange(preset, now, zone);
+      Object.assign(details, { range, series: null, failed: false });
+      details.version++;
+      this._fetchWindow();
+    }
+    const state = details.series ? 'ready' : details.failed ? 'error' : 'loading';
+    const signature = JSON.stringify([
+      details.version,
+      details.range,
+      Math.floor(now / MINUTE_MS),
+      state,
+      details.showAll,
+      details.draft !== null,
+      details.episode,
+      shedding,
+      name,
+      hass.locale,
+      zone,
+    ]);
+    if (signature === this._windowSignature) return;
+    this._windowSignature = signature;
+
+    const episodes = details.series ? findEpisodes(details.series, now) : [];
+    const view = detailsView({
+      episodes,
+      range: details.range,
+      windows: details.windows,
+      now,
+      hass,
+      historyStart: details.since ?? null,
+      ids: this._historyIds,
+    });
+    this._write('_controls', '_controlsHtml', detailsControls({ name, shedding, view, draft: details.draft }));
+    this._write('_content', '_contentHtml', detailsContent({ state, view, showAll: details.showAll }));
+
+    if (details.episode === null) return;
+    const episode = episodes.find((e) => String(e.start) === details.episode);
+    if (!episode) {
+      this._episodeWindow.close();
+      return;
+    }
+    const content = String(episodeWindow(episodeDetails(episode, { hass, name, ids: this._historyIds, now })));
+    this._episodeFound = episode;
+    if (content !== this._episodeHtml) {
+      this._episodeHtml = content;
+      this._episodeWindow.innerHTML = content;
+    }
+  }
+
+  // Writes one part of the window when its markup changed, keeping keyboard focus on the same control. When that
+  // control is gone or disabled, focus moves to its neighbour: the previous arrow for a disabled next one, the first
+  // newly shown episode for "Show all", and the Custom preset for the closed panel's buttons.
+  _write(element, cache, markup) {
+    const text = String(markup);
+    if (text === this[cache]) return;
+    this[cache] = text;
+    const region = this[element];
+    const active = this.shadowRoot.activeElement;
+    const key = active && region.contains?.(active) ? active.dataset?.key : null;
+    region.innerHTML = text;
+    if (!key) return;
+    let target = region.querySelector(`[data-key="${key}"]`);
+    if (!target || target.disabled) {
+      const next = { 'shift-next': 'shift-prev', 'custom-show': 'preset-custom', 'custom-cancel': 'preset-custom' };
+      target =
+        key === 'show-all'
+          ? region.querySelectorAll?.('[data-episode]')?.[EPISODES_SHOWN]
+          : next[key] && region.querySelector(`[data-key="${next[key]}"]`);
+    }
+    target?.focus?.({ preventScroll: true });
+  }
+
+  _onWindowClick(e) {
+    const details = this._details;
+    if (!details) return;
+    const hit = (selector) => e.target.closest?.(selector);
+    const now = Date.now();
+    const zone = displayZone(this._hass);
+    if (hit('[data-close]')) return this._window.close();
+    const preset = hit('[data-preset]');
+    if (preset) {
+      const key = preset.dataset.preset;
+      if (key !== 'custom') return this._showRange(presetRange(key, now, zone));
+      details.draft = details.draft ? null : { from: details.range.from, to: details.range.to };
+      return this._renderWindow();
+    }
+    const shift = hit('[data-shift]');
+    if (shift) {
+      if (shift.disabled) return;
+      return this._showRange(shiftRange(details.range, Number(shift.dataset.shift), now, zone));
+    }
+    const custom = hit('[data-custom]');
+    if (custom) {
+      if (custom.dataset.custom === 'show' && details.draft) {
+        return this._showRange(customRange(details.draft.from, details.draft.to, now, zone));
+      }
+      details.draft = null;
+      return this._renderWindow();
+    }
+    if (hit('[data-show-all]')) {
+      details.showAll = true;
+      return this._renderWindow();
+    }
+    const row = hit('[data-episode]');
+    if (row) this._openEpisode(row.dataset.episode);
+  }
+
+  // The custom panel's dates, kept as typed so a re-render never loses them.
+  _onDateInput(e) {
+    const { name, value } = e.target || {};
+    if (this._details?.draft && (name === 'from' || name === 'to')) this._details.draft[name] = value;
+  }
+
+  // Closing drops the window's data and any fetch still running; focus goes back to the History button.
+  _onWindowClose() {
+    // The close event comes a moment later; a window opened again meanwhile keeps its data.
+    if (this._window.open) return;
+    this._dropWindow();
+    this._card.querySelector('[data-action="history"]')?.focus?.({ preventScroll: true });
+  }
+
+  _dropWindow() {
+    this._details = null;
+    this._detailsToken++;
+    clearTimeout(this._detailsRefresh);
+    this._controlsHtml = this._contentHtml = this._episodeHtml = null;
+    this._controls.innerHTML = '';
+    this._content.innerHTML = '';
+  }
+
+  _closeWindow() {
+    if (this._episodeWindow.open) this._episodeWindow.close();
+    if (this._window.open) this._window.close();
+    else if (this._details) this._dropWindow();
+  }
+
+  // The episode window
+
+  _openEpisode(key) {
+    this._details.episode = key;
+    this._episodeHtml = null;
+    this._renderWindow();
+    if (this._details?.episode === key && !this._episodeWindow.open) this._episodeWindow.showModal();
+  }
+
+  _onEpisodeClick(e) {
+    // A click on the dialog itself, outside the sheet, is the backdrop.
+    if (e.target === this._episodeWindow || e.target.closest?.('[data-close-episode]')) {
+      return this._episodeWindow.close();
+    }
+    if (e.target.closest?.('[data-episode-history]')) this._openEpisodeHistory();
+  }
+
+  // Home Assistant's History page for the episode's load shedding and burner entities, ±15 minutes; both windows close.
+  _openEpisodeHistory() {
+    const episode = this._episodeFound;
+    if (!episode || !this._details) return;
+    const { historyUrl } = episodeDetails(episode, {
+      hass: this._hass,
+      name: this._name(),
+      ids: this._historyIds,
+      now: Date.now(),
+    });
+    this._closeWindow();
+    window.history.pushState(null, '', historyUrl);
+    window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+  }
+
+  _onEpisodeClose() {
+    if (this._episodeWindow.open) return;
+    const key = this._details?.episode;
+    this._episodeFound = null;
+    this._episodeHtml = null;
+    this._episodeWindow.innerHTML = '';
+    if (!this._details) return;
+    this._details.episode = null;
+    this._windowSignature = null;
+    this._content.querySelector(`[data-episode="${key}"]`)?.focus?.({ preventScroll: true });
   }
 }
 

@@ -24,7 +24,7 @@ const MIN_BAND = 14 * MINUTE;
 const dayFormats = new Map();
 
 // The calendar day of `time` in `timeZone`, as UTC midnight of that date, so days compare and step as plain numbers.
-function calendarDay(time, timeZone) {
+export function calendarDay(time, timeZone) {
   const key = timeZone || '';
   let format = dayFormats.get(key);
   if (!format) {
@@ -37,7 +37,7 @@ function calendarDay(time, timeZone) {
 
 // The first minute of `day` (from calendarDay) in `timeZone`. Searching for it, rather than subtracting an offset,
 // stays right on DST days and where a change skips midnight itself. Offsets lie within -12 h and +14 h.
-function dayStart(day, timeZone) {
+export function dayStart(day, timeZone) {
   let lo = (day - 15 * HOUR) / MINUTE;
   let hi = (day + 13 * HOUR) / MINUTE;
   while (hi - lo > 1) {
@@ -180,16 +180,18 @@ export function findEpisodes(series, now) {
     const outcome = last.open || retrying ? 'ongoing' : lit !== null ? 'lit' : 'stopped';
     const end = outcome === 'lit' ? lit : outcome === 'ongoing' ? Math.max(now, start) : lastWaitEnd;
     const tries = outcome === 'lit' ? failed + 1 : failed;
-    return { start, end, lastWaitEnd, waits: waits.length, failed, tries, outcome };
+    // Each wait starts with a failed try; `litAt` is when the last try lit.
+    const waitStarts = waits.map((w) => w.start);
+    return { start, end, lastWaitEnd, waits: waits.length, failed, tries, outcome, waitStarts, litAt: lit };
   });
 }
 
-const OUTCOME_LABELS = { lit: 'Lit', stopped: 'Stopped trying', ongoing: 'Ongoing' };
+export const OUTCOME_LABELS = { lit: 'Lit', stopped: 'Stopped trying', ongoing: 'Ongoing' };
 
-const percent = (value) => `${value.toFixed(2)}%`;
+export const percent = (value) => `${value.toFixed(2)}%`;
 
 // Clock times for both ends; a shared AM/PM (or other trailing word) is said once, at the end.
-function timeRange(episode, hass) {
+export function timeRange(episode, hass) {
   const from = clockTime(new Date(episode.start), hass);
   if (episode.outcome === 'ongoing') return `${from} – now`;
   const to = clockTime(new Date(episode.end), hass);
@@ -198,7 +200,7 @@ function timeRange(episode, hass) {
   return `${a && b && a[2] === b[2] ? a[1] : from} – ${to}`;
 }
 
-function summary(episode, lang) {
+export function summary(episode, lang) {
   const number = new Intl.NumberFormat(lang);
   const tries = `${number.format(episode.tries)} ${episode.tries === 1 ? 'try' : 'tries'}`;
   if (episode.outcome === 'lit') return `${tries} · ${number.format(episode.failed)} failed`;
@@ -206,7 +208,7 @@ function summary(episode, lang) {
   return episode.outcome === 'ongoing' ? `${tries} so far · ${all}` : `${tries} · ${all}`;
 }
 
-function spokenDuration(minutes) {
+export function spokenDuration(minutes) {
   const total = Math.max(1, Math.round(minutes));
   const words = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   const hours = Math.floor(total / 60);
@@ -216,29 +218,58 @@ function spokenDuration(minutes) {
 }
 
 // The part of [start, end) inside [from, to), in milliseconds.
-const overlap = (start, end, from, to) => Math.max(0, Math.min(end, to) - Math.max(start, from));
+export const overlap = (start, end, from, to) => Math.max(0, Math.min(end, to) - Math.max(start, from));
 
-export function overviewView({ episodes, days, now, hass }) {
+const floorMinute = (time) => Math.floor(time / MINUTE) * MINUTE;
+
+// An episode as its clock times show it: both ends cut to the minute, so "2:47 – 2:50 PM" lasts 3 minutes whatever the
+// seconds. An ongoing one runs to `now` when given.
+export function shownSpan(episode, now) {
+  const end = episode.outcome === 'ongoing' && Number.isFinite(now) ? Math.max(episode.end, now) : episode.end;
+  return { start: floorMinute(episode.start), end: floorMinute(end) };
+}
+
+// The minutes an episode's duration says: whole minutes between its shown times, at least 1.
+export function shownMinutes(episode, now) {
+  const span = shownSpan(episode, now);
+  return Math.max(1, Math.round((span.end - span.start) / MINUTE));
+}
+
+// Minutes of the episodes' shown spans inside [from, to).
+export function minutesIn(episodes, from, to, now) {
+  const ms = episodes.reduce((sum, e) => {
+    const span = shownSpan(e, now);
+    return sum + overlap(span.start, span.end, from, to);
+  }, 0);
+  return Math.round(ms / MINUTE);
+}
+
+// Episodes inside [from, to): overlapping it, or starting in it (one that started and ended at `from` included).
+export const episodesIn = (episodes, from, to) =>
+  episodes.filter((e) => e.start < to && (e.end > from || e.start >= from));
+
+// A day's label: 'Today', or the short weekday and day number ('Mon 7') in `lang`.
+export function dayLabel(day, now, lang, timeZone) {
+  if (now >= day.start && now < day.end) return 'Today';
+  const date = new Date(day.start + (day.end - day.start) / 2);
+  const number = new Intl.NumberFormat(lang);
+  return `${date.toLocaleDateString(lang, { weekday: 'short', timeZone })} ${number.format(
+    Number(new Intl.DateTimeFormat('en-US', { day: 'numeric', timeZone }).format(date)),
+  )}`;
+}
+
+// One strip per day, newest first (as `days`), for the episodes already inside the days.
+export function stripRows({ episodes, days, now, hass }) {
   const lang = hass.locale?.language || 'en';
   const timeZone = displayZone(hass);
-  const number = new Intl.NumberFormat(lang);
   const oldest = days[days.length - 1];
-  const newest = days[0];
-  // Only episodes inside the shown days; one that ended before the oldest midnight is not shown at all.
-  const shown = episodes.filter((e) => e.start < newest.end && (e.end > oldest.start || e.start >= oldest.start));
-
-  const rows = days.map((day) => {
+  return days.map((day) => {
     const length = day.end - day.start;
     const at = (time) => ((time - day.start) / length) * 100;
     const today = now >= day.start && now < day.end;
-    const date = new Date(day.start + length / 2);
-    const label = today
-      ? 'Today'
-      : `${date.toLocaleDateString(lang, { weekday: 'short', timeZone })} ${number.format(
-          Number(new Intl.DateTimeFormat('en-US', { day: 'numeric', timeZone }).format(date)),
-        )}`;
+    const label = dayLabel(day, now, lang, timeZone);
 
-    const here = shown.filter((e) => e.start < day.end && (e.end > day.start || e.start >= day.start));
+    const here = episodesIn(episodes, day.start, day.end);
     const bands = here.map((e) => {
       const left = at(Math.max(e.start, day.start));
       const width = Math.max(at(Math.min(e.end, day.end)) - left, (MIN_BAND / length) * 100);
@@ -249,18 +280,18 @@ export function overviewView({ episodes, days, now, hass }) {
       .map((e) => ({ left: percent(at(e.end)) }));
     const nowAt = at(now);
 
-    const listed = shown
+    const listed = episodes
       .filter((e) => (day === oldest ? e.start < day.end : e.start >= day.start && e.start < day.end))
       .sort((a, b) => b.start - a.start)
       .map((e) => ({
         range: timeRange(e, hass),
         summary: summary(e, lang),
-        duration: duration(Math.max(1, (e.end - e.start) / MINUTE), lang),
+        duration: duration(shownMinutes(e, now), lang),
         outcome: e.outcome,
         outcomeLabel: OUTCOME_LABELS[e.outcome],
       }));
 
-    const minutes = here.reduce((sum, e) => sum + overlap(e.start, e.end, day.start, day.end), 0) / MINUTE;
+    const minutes = minutesIn(here, day.start, day.end, now);
     const count = `${here.length} load shedding episode${here.length === 1 ? '' : 's'}`;
     return {
       key: String(day.start),
@@ -273,7 +304,16 @@ export function overviewView({ episodes, days, now, hass }) {
       spoken: here.length ? `${label}, ${count}, ${spokenDuration(minutes)} without gas` : `${label}, no load shedding`,
     };
   });
+}
 
-  const totalMs = shown.reduce((sum, e) => sum + overlap(e.start, e.end, oldest.start, newest.end), 0);
-  return { rows, totalMs, total: Math.round(totalMs / MINUTE) ? duration(totalMs / MINUTE, lang) : null };
+export function overviewView({ episodes, days, now, hass }) {
+  const lang = hass.locale?.language || 'en';
+  const oldest = days[days.length - 1];
+  const newest = days[0];
+  // Only episodes inside the shown days; one that ended before the oldest midnight is not shown at all.
+  const shown = episodesIn(episodes, oldest.start, newest.end);
+  const rows = stripRows({ episodes: shown, days, now, hass });
+  // The shown spans clipped to the days, so the total agrees with the durations listed.
+  const minutes = minutesIn(shown, oldest.start, newest.end, now);
+  return { rows, totalMs: minutes * MINUTE, total: minutes ? duration(minutes, lang) : null };
 }

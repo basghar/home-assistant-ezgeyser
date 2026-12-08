@@ -335,14 +335,40 @@ ha-card {
   }
 }
 
-/* Footer: the total. As tall as the design's footer with its button, which this card leaves out */
+/* Footer: the total, and the History button that opens the details window */
 .footer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   min-height: 36px;
   padding-top: 6px;
   border-top: 1px solid var(--line);
+}
+.history-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  margin: 0;
+  padding: 0 6px 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--primary);
+  cursor: pointer;
+}
+.history-button svg {
+  width: 18px;
+  height: 18px;
+}
+.history-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 .total {
   min-width: 0;

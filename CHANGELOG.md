@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1 (2026-12-09)
+
+- Load shedding card: **History ›** in the footer opens the load shedding history full screen. Pick **Today**,
+  **7 days**, **30 days** or **Custom** dates and step back and forward with the arrows. Tiles give the episodes, the
+  tries, the time without gas and the longest episode. **By day** has a strip per day for up to 7 days, and a bar per
+  day of time without gas for longer ranges. Then comes the episode list. Tap an episode to see when each try failed,
+  when the flame lit, and a link to Home Assistant's History page for that time. Days older than the recorded history
+  are marked as such. A wide screen puts the chart and the list side by side. Light and dark themes.
+- Load shedding card: an episode's duration now agrees with its times. "2:47 – 2:50 PM" says 3 min, not 4, and the
+  footer total adds up the same way.
+
 ## 0.8.0 (2026-12-09)
 
 - New **ezGeyser load shedding** card (`custom:ezgeyser-load-shedding-card`): one geyser's gas load shedding over the

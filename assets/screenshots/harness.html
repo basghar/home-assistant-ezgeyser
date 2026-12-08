@@ -12,10 +12,10 @@
   #stage{display:inline-grid;gap:16px;padding:24px;align-items:start}
 </style>
 <script>
-  // The load shedding card scenes run on a clock pinned to 10:13 today, local time, so Today always shows the design's
-  // day: Date.now() and new Date() without arguments are shifted by a fixed offset, before any module loads. The other
-  // scenes keep the real clock.
-  if (/^(load-shedding-card|shedding-card-)/.test(new URLSearchParams(location.search).get('s'))) {
+  // The load shedding card scenes (the card, its details window and the episode window) run on a clock pinned to 10:13
+  // today, local time, so Today always shows the design's day: Date.now() and new Date() without arguments are shifted
+  // by a fixed offset, before any module loads. The other scenes keep the real clock.
+  if (/^(load-shedding-(card|history|episode)|shedding-(card|history)-)/.test(new URLSearchParams(location.search).get('s'))) {
     const RealDate = Date, pinned = new RealDate();
     pinned.setHours(10, 13, 0, 0);
     const offset = pinned.getTime() - RealDate.now();
@@ -55,7 +55,9 @@ import { details, sheddingDetails } from '../../custom_components/ezgeyser/www/c
 // with heat demand on gas, each wait 10 minutes with its failed ignition (so tries ≈ minutes / 10) and the next a few
 // seconds after a failed retry, episodes that never overlap, a flame right after the last wait of a lit one, a
 // failed-ignition total that only rises, and today's ongoing episode reaching up to now and no further, the only time
-// the Load shedding badge shows. Its scenes run at 10:13 today (see the clock script above).
+// the Load shedding badge shows. Its scenes run at 10:13 today (see the clock script above). The details window's
+// scenes show the same geyser over 7 and 30 days, so its history goes back 9 days (older days have none, as when Home
+// Assistant has removed them), with the design's older episodes too; the card's 3 days are the same either way.
 function at(days, hours, minutes = 0) {
   const date = new Date();
   date.setDate(date.getDate() + days); date.setHours(hours, minutes, 0, 0);
@@ -71,11 +73,11 @@ const event = (target, more = {}) => ({target_temperature:target, heating_off:ta
 // The mockup draws one element bar; a geyser with two elements is the card's default.
 const ONE_ELEMENT = {element_count:1};
 // The load shedding card's history, by card key: each entity's states as [{s, t}], t in whole-second milliseconds.
-// `failed` is the failed-ignition total four days ago.
+// `failed` is the failed-ignition total nine days ago.
 const MINUTE = 60000, WAIT = 10 * MINUTE, RETRY = 4000;
 const localTime = (days, hours, minutes = 0) => Date.parse(at(days, hours, minutes));
 function shedHistory(failed, build) {
-  const start = localTime(-4, 0);
+  const start = localTime(-9, 0);
   const series = {load_shedding:[{s:'off', t:start}], failed_ignitions:[{s:String(failed), t:start}],
     burner_left:[{s:'off', t:start}], burner_right:[{s:'off', t:start}]};
   const add = (key, s, t) => series[key].push({s, t:Math.round(t / 1000) * 1000});
@@ -102,8 +104,14 @@ function shedHistory(failed, build) {
 }
 // The design's days, for its scenes' clock (10:13): today a lit episode at 6:48 AM and one ongoing since 9:45 AM, three
 // waits so far (the design's 9:41 AM would be four by 10:13), yesterday a lit one at 2:20 PM and one that stopped trying
-// when heating was turned off at 11:12 PM, the day before none.
+// when heating was turned off at 11:12 PM, the day before none; before that, for the details window, a lit one at
+// 9:15 PM five days ago, at 6:48 AM four days ago and at 11:02 AM three days ago after nine failed tries. In time
+// order, so the failed-ignition total rises with time.
 const MASTER_HISTORY = shedHistory(128, ({heat, episode}) => {
+  for (let day = -8; day <= -3; day++) heat(localTime(day, 6), 35);
+  episode(localTime(-5, 21, 15), 3, 'lit');
+  episode(localTime(-4, 6, 48), 1, 'lit');
+  episode(localTime(-3, 11, 2), 9, 'lit');
   heat(localTime(-2, 6), 35); heat(localTime(-2, 18, 30), 30); heat(localTime(-1, 6), 35);
   episode(localTime(-1, 14, 20), 3, 'lit');
   episode(localTime(-1, 22, 5), 7, localTime(-1, 23, 12));
@@ -250,6 +258,21 @@ const SCENES = {
     .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
   'shedding-card-states-dark': {dark:true, columns:[345,300], cards:['shedLoading','shedError','shedOld','shedQuiet']
     .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
+  // The load shedding card's details window (History in its footer), 7 days, at a phone's width in light and dark and
+  // wide (header and range side by side, the chart beside the episodes), and the episode window over it for the 11:02
+  // AM episode three days ago. `history` is what each card's window shows. The window is drawn over its column rather
+  // than over the whole page, so only it shows on the transparent page; behind the episode window it is dimmed instead
+  // of the page, as in the other details shots.
+  'load-shedding-history': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['week']},
+  'load-shedding-history-dark': {dark:true, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['week']},
+  'load-shedding-history-wide': {dark:false, readme:true, columns:[1200], cards:['shedMaster'], shedding:true, history:['week']},
+  'load-shedding-episode': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['episode']},
+  // The details window at 300 px (the narrow layout), 30 days (older than the history: the notice and hatched bars),
+  // the custom range panel, and a geyser with no load shedding in the range. Not in the README.
+  'shedding-history-check': {dark:false, columns:[300,440,440,440],
+    cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
+  'shedding-history-check-dark': {dark:true, columns:[300,440,440,440],
+    cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -365,6 +388,41 @@ function checkShedding(cards, open) {
   return problems;
 }
 
+// What every details window scene must hold: the window open with its data (no loading or error message), the layout
+// its width means (the tiles in one row when wide, two-line episode rows when narrow), nothing outside the window's
+// border, and the texts that never shorten in full. The episode window: open, with a chip per try.
+const HISTORY_FULL = ['.tile-value', '.range-label', '.preset', '.episode-when', '.episode-duration', '.outcome',
+  '.strip-tries', '.strip-day', '.section-note', '.empty-title', '.notice', '.custom-hint'];
+function checkHistory(cards, actions) {
+  const problems = [];
+  cards.forEach(([id, card], i) => {
+    const root = card.shadowRoot, sheet = root.querySelector('.sheet'), box = sheet.getBoundingClientRect();
+    const width = Math.round(box.width), at = `${id} ${actions[i]} at ${width}px`;
+    if (!root.querySelector('dialog.history').open) problems.push(`${at}: window closed`);
+    if (root.querySelector('.window-message')) problems.push(`${at}: ${root.querySelector('.window-message').textContent}`);
+    const left = box.left + sheet.clientLeft, right = left + sheet.clientWidth;
+    for (const element of sheet.querySelectorAll('*')) {
+      const r = element.getBoundingClientRect();
+      if ((r.width || r.height) && (r.left < left - .5 || r.right > right + .5)) {
+        problems.push(`${at}: ${element.className.baseVal ?? element.className} leaves the window`);
+      }
+    }
+    for (const element of sheet.querySelectorAll(HISTORY_FULL.join(','))) {
+      const clipped = element.getClientRects().length && element.scrollWidth > element.clientWidth + .5;
+      if (clipped) problems.push(`${at}: ${element.className} is clipped`);
+    }
+    const tiles = [...sheet.querySelectorAll('.tile')].map(t => Math.round(t.getBoundingClientRect().top));
+    if (tiles.length && (new Set(tiles).size === 1) !== width >= 720) problems.push(`${at}: wrong tile layout`);
+    const time = sheet.querySelector('.episode-time');
+    if (time && (time.getClientRects().length > 0) !== width < 360) problems.push(`${at}: wrong episode rows`);
+    if (actions[i] === 'episode') {
+      const episode = root.querySelector('dialog.episode-window');
+      if (!episode.open || !episode.querySelector('.try.lit')) problems.push(`${at}: no episode window`);
+    }
+  });
+  return problems;
+}
+
 // What every scene must hold: no footer item outside the footer or over another, Unknown and the state word in full or
 // not at all, the footer's lines centred between the divider and the card's edge, cards of the same width at the same
 // height, and keeping or dropping the status word alike (it counts as the widest the chip can say), where the scene
@@ -403,6 +461,41 @@ function checkLayout(cards, expectedWord = {}) {
     else if (width in expectedWord && !set.has(expectedWord[width])) problems.push(`${width}px cards ${expectedWord[width] ? 'drop' : 'keep'} the status word`);
   }
   return problems;
+}
+
+// Opens each card's details window from its footer, over the card's column and as wide as it, with the design's card
+// look at every width, then what the scene's `history` says: 'week' as it opens, 'month', the 'custom' panel, or the
+// 'episode' window for the 9-try episode three days ago, over the window and centred on it as in the design, with the
+// window dimmed. The cards themselves are hidden; the page grows to the windows' height.
+const WINDOW_STYLE = `ha-card{display:none}
+  dialog.history{inset:auto;margin:0;height:auto;max-height:none;overflow:visible;padding:0;background:none}
+  dialog.history::backdrop,dialog.episode-window::backdrop{background:none}
+  .sheet{padding:14px 16px 16px;border:1px solid var(--line);border-radius:16px}`;
+const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+async function showHistory(cards, scene, stage) {
+  let bottom = 0;
+  for (const [i, [, card]] of cards.entries()) {
+    const root = card.shadowRoot, box = card.getBoundingClientRect(), action = scene.history[i];
+    root.append(Object.assign(document.createElement('style'), {textContent:WINDOW_STYLE}));
+    root.querySelector('[data-action="history"]').click();
+    Object.assign(root.querySelector('dialog.history').style,
+      {left:`${box.left}px`, top:`${box.top}px`, width:`${scene.columns[i]}px`});
+    await settle();
+    if (action === 'month' || action === 'custom') root.querySelector(`[data-preset="${action}"]`).click();
+    if (action === 'episode') {
+      [...root.querySelectorAll('[data-episode]')].find(row => row.textContent.includes('10 tries')).click();
+      const width = Math.min(360, scene.columns[i] - 32);
+      Object.assign(root.querySelector('dialog.episode-window').style, {inset:'auto', margin:'0',
+        left:`${box.left + (scene.columns[i] - width) / 2}px`, top:`${box.top + 190}px`, width:`${width}px`});
+      root.append(Object.assign(document.createElement('style'), {textContent:'.sheet{filter:brightness(.55)}'}));
+    }
+    await settle();
+    // Nothing keeps focus, so no focus ring shows.
+    root.activeElement?.blur();
+    for (const dialog of root.querySelectorAll('dialog[open]')) bottom = Math.max(bottom, dialog.getBoundingClientRect().bottom);
+  }
+  stage.style.boxSizing = 'border-box';
+  stage.style.minHeight = `${Math.ceil(bottom) + 24}px`;
 }
 
 async function main() {
@@ -475,7 +568,9 @@ async function main() {
   }
   // A tap on the day to open.
   scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());
-  const problems = scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
+  if (scene.history) await showHistory(cards, scene, stage);
+  const problems = scene.history ? checkHistory(cards, scene.history)
+    : scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }
 main();
