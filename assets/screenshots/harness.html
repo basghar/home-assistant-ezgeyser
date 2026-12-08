@@ -6,7 +6,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600&display=block">
 <style>
   body{margin:0;font-family:Roboto,Arial,sans-serif}
-  body.light{background:#fafafa}body.dark{background:#111111}
+  /* The check scenes keep a page colour to look at; the README scenes are transparent (capture.sh), so only the cards
+     show, on GitHub's light and dark themes alike. */
+  body.light{background:#fafafa}body.dark{background:#111111}body.clear{background:none}
   #stage{display:inline-grid;gap:16px;padding:24px;align-items:start}
 </style>
 <script>
@@ -205,20 +207,24 @@ const SHED_NARROW = ['lsG','lsB','lsH','lsE'].flatMap(id => SHED_WIDTHS.map(() =
 // Either side of the widths where the footer takes a second and a third line; one row per card.
 const FOOTER_WIDTHS = [156,170,171,200,254,255,296];
 const FOOTER_CARDS = ['kitchen','studio','porch','garage'];
+// The README scenes (`readme`) are captured on a transparent page. Each card state is one 360 px card, so they all come
+// out the same size, and so does each details window.
 const SCENES = {
-  'dashboard-light': {dark:false, columns:[345,345], cards:DASHBOARD},
-  'dashboard-dark': {dark:true, columns:[345,345], cards:DASHBOARD},
-  'idle': {dark:false, columns:[360], cards:['upstairs']},
-  'gas-heating': {dark:true, columns:[360], cards:['kitchen']},
-  'electric-heating': {dark:false, columns:[360], cards:['laundry']},
-  'sensor-fault': {dark:true, columns:[360], cards:['guest']},
-  'unreachable': {dark:false, columns:[360], cards:['garage']},
-  'narrow': {dark:false, columns:[200,200,200], cards:['kitchen','laundry','roof']},
-  'details': {dark:false, columns:[360], cards:['upstairs'], details:true},
-  'timer': {dark:false, columns:[360], cards:['timer']},
-  'timer-details': {dark:true, columns:[360], cards:['timer'], details:true},
-  'load-shedding': {dark:false, columns:[360], cards:['lsA']},
-  'load-shedding-details': {dark:true, columns:[360], cards:['lsB'], details:'load-shedding'},
+  'dashboard-light': {dark:false, readme:true, columns:[345,345], cards:DASHBOARD},
+  'dashboard-dark': {dark:true, readme:true, columns:[345,345], cards:DASHBOARD},
+  'idle': {dark:false, readme:true, columns:[360], cards:['upstairs']},
+  'gas-heating': {dark:true, readme:true, columns:[360], cards:['kitchen']},
+  'electric-heating': {dark:false, readme:true, columns:[360], cards:['laundry']},
+  'sensor-fault': {dark:true, readme:true, columns:[360], cards:['guest']},
+  'timer': {dark:false, readme:true, columns:[360], cards:['timer']},
+  'unreachable': {dark:true, readme:true, columns:[360], cards:['garage']},
+  'load-shedding': {dark:false, readme:true, columns:[360], cards:['lsA']},
+  'load-shedding-backup': {dark:true, readme:true, columns:[360], cards:['lsB']},
+  'narrow': {dark:false, readme:true, columns:[200,200,200], cards:['kitchen','laundry','roof']},
+  'details': {dark:false, readme:true, columns:[360], cards:['upstairs'], details:true},
+  'timer-details': {dark:true, readme:true, columns:[360], cards:['timer'], details:true},
+  'load-shedding-gas-details': {dark:false, readme:true, columns:[360], cards:['lsA'], details:'load-shedding'},
+  'load-shedding-details': {dark:true, readme:true, columns:[360], cards:['lsB'], details:'load-shedding'},
   // Every load-shedding scene, the canvas's narrow widths, both retries, and the details window for each kind of heat;
   // not in the README.
   'shedding-check': {dark:false, columns:[345,345], cards:SHEDDING},
@@ -229,11 +235,10 @@ const SCENES = {
   'shedding-retrying': {dark:false, columns:[345,345], cards:['lsE','lsE2'], shedSheets:true},
   'shedding-sheets': {dark:false, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
   'shedding-sheets-dark': {dark:true, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
-  // The load shedding card, as the design: nothing open and today open, then yesterday open in dark. `open` is the day
-  // each card opens, 0 for today.
-  'load-shedding-card': {dark:false, columns:[345,345], cards:['shedMaster','shedMaster'], shedding:true,
-    open:[null,0]},
-  'load-shedding-card-dark': {dark:true, columns:[345], cards:['shedMaster'], shedding:true, open:[1]},
+  // The load shedding card, as the design: today open, and yesterday open in dark, two episodes each, so both come out
+  // the same size. `open` is the day each card opens, 0 for today.
+  'load-shedding-card': {dark:false, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[0]},
+  'load-shedding-card-dark': {dark:true, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[1]},
   // At 300 px, about the narrowest the grid allows (a whole section, on a narrow phone): closed, today open and
   // yesterday open. Loading, history unavailable, missing entities, and a geyser with no load shedding with today open,
   // at 345 and 300 px. Not in the README.
@@ -275,6 +280,8 @@ const SHEETS = {
   ].map(more => [at(1, 6), event(55, more)]),
   timer: ['timer', 'nursery'].map(id => [GEYSERS[id].values.next_event, GEYSERS[id].event]),
 };
+// Where the details window starts below its card's top, and room for the tallest window and its shadow below that.
+const DETAILS_TOP = 132, DETAILS_HEIGHT = 380;
 const DEFAULTS = {source:'gas', source_code:1, top_ok:'on', bottom_ok:'on', burner_left:'off', burner_right:'off',
   element_1:'off', element_2:'off', boost:'off', vacation:'off', next_event:'unknown', wifi:'good', cloud:'on',
   clock:'off', load_shedding:'off', gas_retry:'unknown', failed_ignitions:'0', shedding_time:'0'};
@@ -400,7 +407,7 @@ function checkLayout(cards, expectedWord = {}) {
 
 async function main() {
   const scene = SCENES[new URLSearchParams(location.search).get('s')];
-  document.body.className = scene.dark ? 'dark' : 'light';
+  document.body.className = `${scene.dark ? 'dark' : 'light'}${scene.readme ? ' clear' : ''}`;
   const stage = document.getElementById('stage');
   stage.style.gridTemplateColumns = scene.widths ? 'max-content' : scene.columns.map(w => `${w}px`).join(' ');
   // A missing entity has no state either.
@@ -454,10 +461,17 @@ async function main() {
     }
   }
   if (scene.details) {
-    // Wider than the 600 px phone breakpoint (headless Chrome windows are at least ~500 px wide anyway), so the window
-    // shows centred, as on a desktop, over the card that opened it.
-    stage.style.minWidth = '632px'; stage.style.minHeight = '452px';
-    cards[0][1]._openDetails(scene.details === true ? 'schedule' : scene.details);
+    // The window as on a desktop, but over the card that opened it rather than centred in the page, below the card's
+    // name, readings and next event; its inline style outranks the phone layout this narrow page would get. The backdrop
+    // dims only the card, so nothing but the card and the window shows on the transparent page. The page is as tall
+    // as the tallest window needs, so every details shot is the same size.
+    const card = cards[0][1], box = card.getBoundingClientRect();
+    card._openDetails(scene.details === true ? 'schedule' : scene.details);
+    card.shadowRoot.querySelector('dialog').style.cssText =
+      `margin:0;inset:auto;left:${box.left}px;top:${box.top + DETAILS_TOP}px;width:${box.width}px;max-width:none;border-radius:24px`;
+    card.shadowRoot.append(Object.assign(document.createElement('style'),
+      {textContent:'ha-card{filter:brightness(.55)}dialog.details::backdrop{background:none}'}));
+    stage.style.minHeight = `${DETAILS_TOP + DETAILS_HEIGHT}px`;
   }
   // A tap on the day to open.
   scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());

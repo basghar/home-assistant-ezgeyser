@@ -1,78 +1,209 @@
 # ezGeyser Direct for Home Assistant
 
-A Home Assistant custom integration that reads **ezGeyser** water heaters **directly over your local network**. It
-finds geysers on its own, adds each one as a device with the name you give it, and shows its temperatures and heating
-status. It only reads: it never changes anything on the geyser, and it never talks to the vendor's cloud.
-
-> **Not affiliated with ezGeyser.** This is an independent project with no association with
-> [ezGeyser](https://ezgeyser.com/) or its makers, and it is not endorsed or supported by them. It exists because the
-> geyser serves a local web interface backed by a clear, JSON-based HTTP API, and this integration reads that same API.
-> It has been tested against responses captured from one geyser (Hybrid v2, firmware 1.4.0), and every value it shows
-> is what the geyser reports. **None of the values is a safety signal.**
+A Home Assistant integration that reads **ezGeyser** water heaters **directly over your local network**: tank
+temperatures, heating, gas load shedding and the next scheduled event, with two dashboard cards to show them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-dark.png">
-  <img alt="Four ezGeyser overview cards on a Home Assistant dashboard: idle with all OK, heating on gas, idle in vacation mode with no schedule, and heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline. Each shows its target, or Target not set, and its next scheduled event on the right, and Heating or Idle in the footer" src="assets/screenshots/dashboard-light.png" width="744">
+  <img alt="Four ezGeyser overview cards on a Home Assistant dashboard: idle with all OK, heating on gas, idle in vacation mode with no schedule, and heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline. Each shows its target, or Target not set, and its next scheduled event on the right, and Heating or Idle in the footer" src="assets/screenshots/dashboard-light.png" width="754">
 </picture>
 
-<sub>The bundled overview card, with simulated readings. More in [Screenshots](#screenshots).</sub>
+> [!IMPORTANT]
+> **Not affiliated with ezGeyser.** This is an independent project, not endorsed or supported by
+> [ezGeyser](https://ezgeyser.com/) or its makers. It reads the same JSON API that the geyser's own local web page
+> uses, and has been tested against responses captured from one geyser (Hybrid v2, firmware 1.4.0). Every value is
+> what the geyser reports, and **none of the values is a safety signal.**
+
+## Features
+
+- **Local and read-only.** It reads the geyser over your network and never changes anything on it or talks to the
+  vendor's cloud. See [Safety](#safety).
+- **Finds your geysers** on its own; you just name them.
+- **Two dashboard cards:** the [overview card](#geyser-overview-card) for each geyser, and the
+  [gas load shedding card](#gas-load-shedding-card) for its last 3 days without gas.
+- **Gas load shedding:** see when the geyser is waiting to retry gas, and how often ignition fails.
+- **Small history:** smoothed temperatures and Wi-Fi levels store a few rows an hour instead of thousands.
 
 ## Install
 
 Requires Home Assistant 2026.10 or newer. ezGeyser Direct is not in the Marketplace's community catalog yet, so you
 add it from its GitHub link once. After that it installs and updates like any other Marketplace item.
 
-### One click
-
 [![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=basghar&repository=home-assistant-ezgeyser&category=integration)
 
-The button opens the repository page in your own Home Assistant (Marketplace on 2026.11, HACS on 2026.10). Confirm
-**Add custom repository**, then continue from step 4 below.
+The button opens this repository in your own Home Assistant's Marketplace (HACS on 2026.10). Confirm **Add custom repository**, then continue from
+step 4 below. Step by step, on Home Assistant 2026.11 or newer:
 
-### Marketplace, step by step (Home Assistant 2026.11+)
-
-1. In Home Assistant, open **Settings > Marketplace**. The first time, read the warning, select **I understand the
-   risks and agree**, then **Continue**.
+1. Open **Settings > Marketplace**. The first time, read the warning, select **I understand the risks and agree**,
+   then **Continue**.
 2. Open the **Add from link** tab.
-3. In **Add from a GitHub link**, enter `https://github.com/basghar/home-assistant-ezgeyser` as the **GitHub link**,
-   choose **Integration** as the **Type** if asked, and select **Add**. If Home Assistant asks you to **Connect
-   GitHub**, do so and add the link again.
+3. Enter `https://github.com/basghar/home-assistant-ezgeyser` as the **GitHub link**, choose **Integration** as the
+   **Type** if asked, and select **Add**. If Home Assistant asks you to **Connect GitHub**, do so and add the link
+   again.
 4. On the **ezGeyser Direct** page, select **Install**, check the version, and confirm.
 5. Select **Restart Home Assistant** when prompted, then refresh your browser.
-6. After the restart, select **Set up** on the same page, or follow [Add a geyser](#add-a-geyser).
+6. Select **Set up** on the same page, or follow [Add a geyser](#add-a-geyser).
 
-**Updates** show in **Settings > Marketplace > Updates**. Install the update, restart Home Assistant, and refresh
-your browser so the dashboard card loads its new version.
+**Home Assistant 2026.10** has HACS instead of the Marketplace: open **HACS > ⋮ > Custom repositories**, add the same
+link with type **Integration**, download **ezGeyser Direct**, and restart.
+
+**Manual install:** copy `custom_components/ezgeyser/` into your Home Assistant `config/custom_components/` folder and
+restart. Copy it again to update.
+
+**Updates** show in **Settings > Marketplace > Updates**. Install the update, restart Home Assistant, and refresh your
+browser so the cards load their new version.
 
 **Uninstall:** open **ezGeyser Direct** in **Settings > Marketplace > Installed**, select **Uninstall**, and restart.
 Home Assistant warns you first if this also deletes your geysers' devices and entities.
 
-### HACS (Home Assistant 2026.10)
-
-Marketplace replaces HACS in Home Assistant 2026.11. On 2026.10, open **HACS > ⋮ > Custom repositories**, add the
-same URL with type **Integration**, download **ezGeyser Direct**, and restart.
-
-### Manual
-
-Copy `custom_components/ezgeyser/` into your Home Assistant `config/custom_components/` folder and restart. You
-update by copying it again.
-
 ## Add a geyser
 
-You name the geyser in every case. The name becomes the device name and the start of every entity ID.
+You name each geyser. The name becomes the device name and the start of every entity ID.
 
-- **Discovered automatically.** After the restart, a **Discovered: ezGeyser** card appears under **Settings > Devices &
-  services** for each geyser on your network. Select **Add**, type a name such as `Kitchen`, and submit. Home Assistant
-  finds geysers when they get their address from your router (DHCP, the geyser calls itself `ezgeyser-…`) or when they
-  announce themselves on the network (mDNS).
-- **Scan.** **Settings > Devices & services > Add integration > ezGeyser Direct**. Leave the address empty and submit:
-  the integration looks for geysers on your network for up to 8 seconds and lists the ones not added yet. Pick one and
-  name it.
-- **By address.** In the same dialog, type the geyser's IP address, for example `192.168.1.50`.
+- **Discovered:** after the restart, a **Discovered: ezGeyser** card appears under **Settings > Devices & services**
+  for each geyser on your network. Select **Add**, type a name such as `Kitchen`, and submit. Home Assistant finds
+  geysers when they get their address from your router (DHCP; the geyser calls itself `ezgeyser-…`) or announce
+  themselves on the network (mDNS).
+- **Scan:** select **Settings > Devices & services > Add integration > ezGeyser Direct**, leave the address empty, and
+  submit. The integration looks for geysers for up to 8 seconds and lists the ones not added yet.
+- **By address:** in the same dialog, type the geyser's IP address, for example `192.168.1.50`.
 
-Give each geyser a fixed address in your router (a DHCP reservation). If its address does change, discovery updates it
-on its own; you can also change it with **Reconfigure** on the integration's entry. The integration recognises a geyser
-by its MAC address, so it refuses to switch an entry over to a different geyser.
+Give each geyser a fixed address in your router (a DHCP reservation). If its address changes anyway, discovery updates
+it, or you can change it with **Reconfigure** on the integration's entry. The integration recognises a geyser by its
+MAC address, so it refuses to switch an entry over to a different geyser.
+
+## Dashboard cards
+
+The integration registers both cards itself: there are no files to copy and no resources to add. They have no
+dependencies, talk only to Home Assistant, and follow its light or dark mode. Add them with **Edit > Add card** on a
+dashboard, one card per geyser. If a card is not in the list, see [Troubleshooting](#troubleshooting).
+
+### Geyser overview card
+
+The real card with simulated readings: light theme on the left, dark on the right.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>Idle</b><br><img src="assets/screenshots/idle.png" width="408" alt="Upstairs idle on gas: 39.5 °C top, 35.1 °C bottom, target not set, next event 9:30 PM to 55°, Wi-Fi Good"></td>
+    <td width="50%" align="center"><b>Heating on gas</b><br><img src="assets/screenshots/gas-heating.png" width="408" alt="Kitchen heating on gas to 55 °C, both flame sensors on, Wi-Fi Fair, dark theme"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Heating on both elements, with Boost</b><br><img src="assets/screenshots/electric-heating.png" width="408" alt="Laundry heating on both electric elements with Boost"></td>
+    <td width="50%" align="center"><b>Three issues</b><br><img src="assets/screenshots/sensor-fault.png" width="408" alt="Guest Bathroom heating on electric with a top sensor fault, very weak Wi-Fi and the cloud offline: the badge says 3 issues, dark theme"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Timer running</b><br><img src="assets/screenshots/timer.png" width="408" alt="Master Bathroom heating on gas to a timer's 45 °C; the timer ends at 7:30 PM, shown with a clock icon, then heating turns off"></td>
+    <td width="50%" align="center"><b>Unreachable</b><br><img src="assets/screenshots/unreachable.png" width="408" alt="Garage unreachable: the badge says Unreachable and the last known values are muted, with when they were last available, dark theme"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Gas load shedding, nothing heats</b><br><img src="assets/screenshots/load-shedding.png" width="408" alt="Kitchen during gas load shedding on gas only: the badge says Load shedding with a struck-through flame, and the amber status chip shows the struck-through flame and 7 min to the retry"></td>
+    <td width="50%" align="center"><b>Gas load shedding, the backup heats</b><br><img src="assets/screenshots/load-shedding-backup.png" width="408" alt="Upstairs during gas load shedding on gas with electric backup: the badge says Load shedding, and the status chip shows the struck-through flame, a lit element and Heating, dark theme"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Next event details</b><br><img src="assets/screenshots/details.png" width="408" alt="Next scheduled event window over its card: today 9:30 PM, target 55 °C, heating mode Gas + backup, every day"></td>
+    <td width="50%" align="center"><b>Timer end details</b><br><img src="assets/screenshots/timer-details.png" width="408" alt="Timer ends window over its card, dark theme: today 7:30 PM, no schedule by then, so the geyser sets heating off, gas only"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>Load shedding details, gas only</b><br><img src="assets/screenshots/load-shedding-gas-details.png" width="408" alt="Gas load shedding window over its card for Kitchen on gas only: last try failed, next try in 7 minutes, nothing heats until a try lights, 142 failed ignitions and 31 h 20 min in load shedding in all"></td>
+    <td width="50%" align="center"><b>Load shedding details, with backup</b><br><img src="assets/screenshots/load-shedding-details.png" width="408" alt="Gas load shedding window over its card, dark theme, for Upstairs: last try failed, next try in 7 minutes, heating now on the electric backup, 142 failed ignitions and 31 h 20 min in load shedding in all"></td>
+  </tr>
+</table>
+
+To add it, search for **ezGeyser overview** under **Edit > Add card**, pick your geyser under **Geyser**, and save.
+The other [options](#overview-card-options) are optional.
+
+#### Reading the card
+
+- **Tank bar:** the top half is the top sensor and the bottom half the bottom sensor, each coloured by its reading,
+  from blue for cold water (15 °C and below) through lavender and orchid to red at 60 °C. The colours are a guide; the
+  numbers are the reading. A grey hatched half means that sensor reports a fault.
+- **Badge:** **All OK**, the one problem by name (**Load shedding**, **Top sensor**, **Bottom sensor**, **Weak
+  Wi-Fi**, **Cloud offline** or **Clock off**), or how many there are, such as **3 issues**; its tooltip lists them.
+  **Weak Wi-Fi** means the **Very weak** level: a geyser sends so little that **Weak** still works.
+- **Right column:** the target, **Target not set** (0, no heating) or **Target unknown**; then the
+  [next scheduled event](#next-scheduled-event): its time, **+1** when it is tomorrow, and the temperature it sets or
+  **Off**. A clock instead of the calendar marks a running timer's end. **Boost** and **Vacation** pills show while
+  on.
+- **Footer:** the status chip shows the burner's flame, whose two bars are its two flame sensors, and the elements'
+  bolt, one bar each: filled for on, outlined for off, dimmed for unknown. Then **Heating** (both flame sensors or any
+  element on) or **Idle** (all off); one flame sensor alone shows a half-lit flame. All of it comes from the geyser's
+  [flags](#entities). The **Mode** pill is the heating source. On the right are the Wi-Fi level, the cloud link and,
+  only while it is off, the device clock; amber marks a problem.
+- **Gas load shedding:** the badge and the chip's flame are struck through. While nothing heats, the chip turns amber
+  and counts down to the retry, **↻ 7 min**; while the elements heat, it stays **Heating**. It says **Retrying** for
+  up to 10 seconds while the geyser tries again. [Gas load shedding](#gas-load-shedding) explains what it is.
+- **Unreachable:** the last values this browser saw, muted, with when Home Assistant last updated them. A freshly
+  opened page shows dashes.
+- **Check entities:** the card cannot find the geyser's entities. A missing or disabled entity just hides its item.
+
+**Select** the next event for its details window, and the badge or the chip's word during load shedding for the
+retry time, what heats meanwhile, and the totals. The flame or the bolt opens the last six hours of the flame sensors
+or the elements on the **History** page. Any other reading, tank half, pill or footer item opens that entity's details
+and history. The box-and-gear button after the badge opens the geyser's own web page in a new tab; your browser must be
+on the geyser's network to reach it.
+
+Cards fit their column in Sections and Masonry views. Cards side by side stay the same height: text never shrinks,
+so a narrow card leaves out words and stacks its readings, as the Android app does.
+
+<img src="assets/screenshots/narrow.png" width="680" alt="Three narrow cards side by side, each with its readings stacked: Kitchen heating on gas, Laundry on both elements with Boost, Rooftop on one burner side">
+
+#### Overview card options
+
+```yaml
+type: custom:ezgeyser-card
+device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
+name: Ground Floor Bathroom
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `device_id` | required | The geyser's Home Assistant device ID: open its page under **Settings > Devices & services > Devices** and copy the part after `/config/devices/device/` in the address. It is not the name, IP address, MAC address or an entity ID. If you remove the device and add it again, pick it again. |
+| `name` | device name | Title shown on the card. |
+| `main` | `top` | Which sensor is the large reading: `top` or `bottom`. The tank halves never swap. |
+| `element_count` | `2` | `1` draws a single element bar, lit when either element flag is on. The card never guesses which elements are installed. |
+| `theme` | `auto` | `auto` follows Home Assistant; `light` or `dark` forces a palette. |
+| `show_heat_source` | `true` | `false` hides **Heating mode** in the schedule details, for a gas-only or electric-only geyser. |
+
+The card finds the geyser's entities by device, so renaming the device or any entity never breaks it. The same
+example is in [`dashboards/geyser.yaml`](dashboards/geyser.yaml).
+
+### Gas load shedding card
+
+One geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>Today open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card for a geyser waiting for gas, with the Load shedding badge: each day is a strip with amber bands for time without gas and a green dot where the flame lit; today is open: an episode still going since 9:45 AM, 3 tries so far, and one from 6:48 to 6:58 AM that lit after 2 tries"></td>
+    <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card-dark.png" width="393" alt="Load shedding card, dark theme, with yesterday open: an episode from 10:05 to 11:12 PM that stopped trying after 7 failed tries, and one from 2:20 to 2:50 PM that lit after 4 tries"></td>
+  </tr>
+</table>
+
+To add it, search for **ezGeyser load shedding** under **Edit > Add card**, pick your geyser under **Geyser** (the
+list shows only ezGeyser devices), and save. You can change the geyser later in the card editor. In a Sections view
+it takes a whole section's width.
+
+- **Strips:** one per day, today first, from midnight to midnight. Amber bands are time without gas, a green dot is
+  where the flame lit, and a striped band is an episode still going. Today's strip marks now. The **Load shedding**
+  badge shows while the geyser is waiting.
+- **Tap a day** to list its episodes, newest first: the times, how long each lasted, the tries, and how it ended:
+  **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating was turned off), or
+  **Ongoing**. Tap it again to close it.
+- **Footer:** the total time without gas over the 3 days.
+
+An episode runs from the first failed ignition until the flame lights, the geyser stops trying, or now. Its tries are
+the failed ignitions plus the one that lit. The card reads Home Assistant's recorded history (the recorder keeps 10
+days by default), so it misses anything not recorded, and it adds no entities. It needs the load-shedding entities of
+0.7.0 or later, enabled, and says so when they are missing.
+
+```yaml
+type: custom:ezgeyser-load-shedding-card
+device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
+name: Ground Floor Bathroom
+theme: dark
+```
+
+`device_id` is required, as for the [overview card](#overview-card-options). `name` (shown under the title; the
+device name by default) and `theme` (`auto`, `light` or `dark`) are optional.
 
 ## Entities
 
@@ -107,11 +238,11 @@ For a geyser named **Kitchen**:
 
 The labels are for display. In automations and templates, binary sensors are `on` (the first label) or `off`, the
 heating source is `gas`, `electric`, `hybrid` or `unknown`, and the Wi-Fi signal is `excellent`, `good`, `fair`,
-`weak` or `very_weak`. The geyser codes Gas as 1, Electric as 2 and Both together as 3 (state `hybrid`); any other code shows as
-Unknown, with its raw value in the `source_code` attribute.
+`weak` or `very_weak`. The geyser codes Gas as 1, Electric as 2 and Both together as 3 (state `hybrid`); any other
+code shows as Unknown, with its raw value in the `source_code` attribute.
 
-The `temperature_`, `heating_`, `timer_`, `gas_`, `network_` and `device_` parts group the entities by kind. If you rename the
-device later (**Settings > Devices**), Home Assistant offers to rename its entity IDs to match.
+The `temperature_`, `heating_`, `timer_`, `gas_`, `network_` and `device_` parts group the entities by kind. If you
+rename the device later (**Settings > Devices**), Home Assistant offers to rename its entity IDs to match.
 
 **Top** and **bottom** are the geyser's own names for its two sensors; which probe sits where in the tank is not
 established. The geyser heats on the **bottom** sensor: it starts below the target, stops at the target, and after a
@@ -121,157 +252,9 @@ the bottom sensor reports a fault, the geyser does not heat.
 The element flags show what the geyser switched on, not measured current, and a flame flag only means its sensor
 input crossed a threshold. Never use a burner flag as proof that a flame is, or is not, burning.
 
-## Screenshots
+## How it works
 
-The real card with **simulated readings**; the geysers and values are made up.
-
-| | |
-|---|---|
-| ![Upstairs idle on gas: 39.5 °C top, 35.1 °C bottom, target not set, next event 9:30 PM to 55°, Wi-Fi Good](assets/screenshots/idle.png) | ![Kitchen heating on gas, dark theme](assets/screenshots/gas-heating.png) |
-| **Idle** | **Heating on gas**, dark theme |
-| ![Laundry heating on both electric elements with Boost](assets/screenshots/electric-heating.png) | ![Guest Bathroom heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline, dark theme](assets/screenshots/sensor-fault.png) |
-| **Heating on the elements** | **Three issues**, dark theme |
-| ![Garage unreachable, with muted last known values](assets/screenshots/unreachable.png) | ![Next scheduled event details: today 9:30 PM, target 55 °C, heating mode Gas + backup, every day](assets/screenshots/details.png) |
-| **Unreachable** | **Next event details** |
-| ![Master Bathroom heating on gas to a timer's 45 °C; the timer ends at 7:30 PM, shown with a clock icon, then heating turns off](assets/screenshots/timer.png) | ![Timer ends details, dark theme: today 7:30 PM, no schedule by then, so the geyser sets heating off, Gas only](assets/screenshots/timer-details.png) |
-| **Timer running** | **Timer end details**, dark theme |
-| ![Kitchen during gas load shedding on gas only: the badge says Load shedding with a struck-through flame, and the amber status chip shows the struck-through flame and 7 min to the retry](assets/screenshots/load-shedding.png) | ![Gas load shedding details, dark theme, for Upstairs heating on the electric backup: last try failed, next try in 7 minutes, heating now on the electric backup, 142 failed ignitions and 31 h 20 min in load shedding in all](assets/screenshots/load-shedding-details.png) |
-| **Gas load shedding**, nothing heats | **Load shedding details**, dark theme |
-
-Cards narrower than about 295 px stack their readings, as in the Android app, so cards side by side stay the same
-height:
-
-![Three narrow cards: Kitchen heating on gas, Laundry on both elements with Boost, Rooftop on one burner side](assets/screenshots/narrow.png)
-
-To regenerate them, run `assets/screenshots/capture.sh` (needs Google Chrome).
-
-## Geyser overview card
-
-The integration includes the **ezGeyser overview** dashboard card ([`www/`](custom_components/ezgeyser/www/)) and the
-[**ezGeyser load shedding**](#gas-load-shedding-card) card, and registers them on its own: there are no files to copy
-and no resources to add. They have no dependencies and talk only to Home Assistant.
-
-### Add the card to a dashboard
-
-1. Open your dashboard, select **Edit > Add card**, and search for **ezGeyser overview**.
-2. Pick your geyser under **Geyser**. Optionally set the name, main temperature, number of electric elements, theme,
-   and whether schedule details show the heating mode.
-3. Save. Add one card per geyser.
-
-If the card is not in the list, restart Home Assistant, hard-refresh your browser, and check the logs for ezGeyser
-setup errors. Installations without Home Assistant's `frontend` skip the card.
-
-### Reading the card
-
-- **Tank bar:** the top half is the top sensor and the bottom half the bottom sensor, each coloured by its own reading:
-  blue for cold water (15 °C and below), lavender around skin temperature, orchid for a comfortable shower, then magenta
-  and rose to full red at 60 °C. When the two readings differ, their colours are pushed one degree further apart, so even
-  1 °C shows. The colours are a guide; the numbers are the reading. A grey hatched half and an amber dash mean that sensor
-  reports a fault.
-- **Badge:** **All OK**, the one problem by name (**Load shedding**, **Top sensor**, **Bottom sensor**, **Weak Wi-Fi**,
-  **Cloud offline** or **Clock off**), or how many there are, such as **3 issues**; its tooltip lists them. **Weak Wi-Fi**
-  means the Very weak level: a geyser sends so little that Weak still works.
-- **Right column:** the target beside a thermometer, or **Target not set** (target 0) or **Target unknown**; then the
-  next scheduled event: its time, **+1** when it is tomorrow (**+2** and so on), and the temperature it sets, or
-  **Off**; a clock instead of the calendar marks a running timer's end. Select it for its
-  [details](#next-scheduled-event). **Boost** and **Vacation** appear as pills while on.
-- **Footer:** the status chip starts with the flame for the burner, whose two bars are its two sides, and the bolt for
-  the electric elements, one bar each. A filled icon means the flag is on, an outline means off, and dimmed means
-  unknown. After a divider it says **Heating**, on a slight red, when both flame sensors or either electric element
-  report on, or **Idle** when all four flags are off. When only one flame sensor reports on, the half-lit flame alone
-  says so (screen readers hear **Flame detected**). These labels do not establish valve position or the cause of a
-  flame indication. While the heating status is unknown the chip holds only the dimmed icons. The **Mode** pill shows
-  the heating source sensor: the flame for gas, the bolt for electric, both for both together, or **Unknown**; select it for
-  source details. On the right are the Wi-Fi icon, whose lit arcs show the level (unlit arcs stay visible, muted), the
-  cloud link and, only while it is off, the device clock; amber marks a problem.
-- **Gas load shedding** (see [Gas load shedding](#gas-load-shedding)): the badge's icon and the status chip's flame are
-  struck through. While nothing heats, the chip turns amber and its word counts down to the retry, **↻ 7 min**; while
-  the elements heat, it stays red **Heating**. When the wait ends and the geyser still wants heat, the chip says
-  **Retrying** until a flame lights, the wait starts again, or up to 10 s. Select the badge or the chip's word for
-  the retry time, what heats meanwhile, and the failed-ignition and waiting totals.
-- **Unreachable:** the last values this browser saw, muted, with the time Home Assistant last updated them. That is
-  not necessarily the last successful read. A freshly opened page has no last values and shows dashes.
-- **Check entities:** the card cannot find the selected geyser's entities.
-- **Selecting** the flame icon or its bars opens Home Assistant's History page with both flame sensors selected.
-  The electrical icon and its bars open history for one or both elements, according to **Electric elements**.
-  Both show the last six hours ending at the time you click. A reading, tank half, pill or footer item opens that
-  entity's details and history. The box-and-gear action after the badge opens the geyser's local web page in a new
-  browser tab; its tooltip shows the address. Its drawing sits just inside the badge's height, 10 px from the badge.
-  The browser action is dimmed and disabled while
-  unreachable or while its address is unavailable. Your browser must be on the geyser's network to reach that page.
-
-Cards are all the same height, follow Home Assistant's light or dark mode, fit their column, and work in Sections and
-Masonry views. Text never shrinks or wraps: when a card is too narrow, the status chip leaves out its word (on every card
-of that width alike: the word counts as its widest, **↻ 10 min**), then the mode pill its word and divider. Cards
-narrower than about 255 px put the Wi-Fi and cloud icons on a second footer line, and narrower than about 170 px the
-mode pill too. Select the Wi-Fi icon for the level and its history. A missing
-or disabled entity just hides its item.
-
-### YAML configuration
-
-```yaml
-type: custom:ezgeyser-card
-device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
-name: Ground Floor Bathroom
-```
-
-| Option | Default | Meaning |
-|---|---|---|
-| `device_id` | required | The geyser's Home Assistant device ID: open its page under **Settings > Devices & services > Devices** and copy the part after `/config/devices/device/` in the address. It is not the name, IP address, MAC address or an entity ID. If you remove the device and add it again, pick it again. |
-| `name` | device name | Title shown on the card. |
-| `main` | `top` | Which sensor is the large reading: `top` or `bottom`. The tank halves never swap. |
-| `element_count` | `2` | `1` draws a single element bar, lit when either element flag is on. The card never guesses which elements are installed. |
-| `theme` | `auto` | `auto` follows Home Assistant; `light` or `dark` forces a palette. |
-| `show_heat_source` | `true` | `false` hides **Heating mode** in the schedule details, for a gas-only or electric-only geyser. |
-
-The card finds the geyser's entities by device, so renaming the device or any entity never breaks it. The same
-example is in [`dashboards/geyser.yaml`](dashboards/geyser.yaml).
-
-### Upgrading from versions before 0.5.0
-
-- **Card added by hand (before 0.4.2):** a manually added `/local/ezgeyser-card.js` resource is replaced
-  automatically on dashboards managed in the UI; afterwards you can delete the old file from `www`. If your resources
-  are in YAML, remove the old entry yourself, or the card loads twice. The integration never edits your YAML.
-- **Cards using `entity:` or `entities:` (before 0.5.0):** they still work in YAML, but an `entity:` card breaks if
-  you rename that entity. Replace those keys with `device_id:` to use the visual editor.
-
-## Gas load shedding card
-
-The **ezGeyser load shedding** card shows one geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
-
-![Two load shedding cards for a geyser waiting for gas, with the Load shedding badge: each day is a strip with amber bands for time without gas and a green dot where the flame lit; on the right, today is open: an episode still going since 9:45 AM, 3 tries so far, and one from 6:48 to 6:58 AM that lit after 2 tries](assets/screenshots/load-shedding-card.png)
-
-1. Open your dashboard, select **Edit > Add card**, and search for **ezGeyser load shedding**.
-2. Pick your geyser under **Geyser**; the list shows only ezGeyser devices. You can change it later in the card
-   editor.
-3. Save. Add one card per geyser. In a Sections view it takes a whole section's width.
-
-```yaml
-type: custom:ezgeyser-load-shedding-card
-device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
-name: Ground Floor Bathroom
-theme: dark
-```
-
-`device_id` is required, as for the [overview card](#yaml-configuration). `name` (the geyser's name under the title)
-and `theme` (`auto`, `light` or `dark`) are optional.
-
-![Load shedding card, dark theme, with yesterday open: an episode from 10:05 to 11:12 PM that stopped trying after 7 failed tries, and one from 2:20 to 2:50 PM that lit after 4 tries](assets/screenshots/load-shedding-card-dark.png)
-
-- **Strips:** one per day, today first, from midnight to midnight. Amber bands are time without gas, a green dot is
-  where the flame lit, and a striped band is an episode still going. Today's strip has a now marker, with the rest of
-  the day hatched. The **Load shedding** badge shows while the geyser is waiting.
-- **Tap a day** to list its episodes, newest first, under the day each started: the times, how long it lasted, the
-  tries, and how it ended: **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating
-  was turned off), or **Ongoing**. Tap it again to close it.
-- **Footer:** the total time without gas over the 3 days.
-
-An episode is one unbroken stretch of 10-minute waits, from the first failed ignition until the flame lights, the
-geyser stops trying, or now. Its tries are the failed ignitions plus the one that lit. The card reads Home Assistant's
-recorded history (the recorder keeps 10 days by default), so it misses anything not recorded, and it adds no entities.
-It needs the load-shedding entities of 0.7.0 or later, enabled, and says so when they are missing.
-
-## How it reads the geyser
+### How it polls
 
 - Every geyser is read **once a second**, the same rate as the geyser's own web page. Only one request is in flight at
   a time across all your geysers, because the geyser has very little memory. Each request has a 3-second timeout.
@@ -292,21 +275,19 @@ the scatter, and the shown value changes only once that average moves 0.2 °C. T
 5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
 
 - A real change shows within about 30 seconds, and the shown value can be up to 0.2 °C from the average.
-- A sensor fault shows as unknown at once. After 30 seconds without a reading, smoothing starts over.
-- For every reading, enable **Temperature top raw** or **Temperature bottom raw** (**Settings > Devices > your geyser
-  > entities not shown**). Each stores about 2,600 history rows an hour while enabled.
+- A sensor fault shows at once. After 30 seconds without a reading, smoothing starts over.
+- For the unsmoothed reading every second, enable **Temperature top raw** or **Temperature bottom raw** (**Settings >
+  Devices > your geyser > entities not shown**), at the full history cost above.
 
 ### Wi-Fi history
 
-**Network Wi-Fi signal**, used by the card, stores only the level, with no numerical RSSI attribute. It changes only
-when the signal crosses one of the level thresholds. Both Wi-Fi sensors are unknown while the geyser sends no reading,
+**Network Wi-Fi signal**, which the card uses, stores only the level, with no numerical RSSI attribute, so it changes
+only when the signal crosses a level's threshold. Both Wi-Fi sensors are unknown while the geyser sends no reading,
 including the 0 dBm it reports while not connected.
 
-The separate **Network Wi-Fi RSSI** sensor is disabled by default. If enabled, its value is rounded to 5 dBm steps
-(for example, −64 dBm becomes −65 dBm). A 1 dBm buffer beyond each rounding midpoint prevents small fluctuations
-from flipping between adjacent steps: a value of −65 stays there through −62, then changes to −60 at −61. These
-rounded values are what history records. After 30 seconds without a reading, the rounding starts over. The level
-sensor still uses the original signal thresholds.
+The separate **Network Wi-Fi RSSI** sensor is disabled by default. Its value is rounded to 5 dBm steps (−64 dBm becomes
+−65 dBm), with a 1 dBm margin so small changes do not flip it between steps: −65 stays through −62 and becomes −60 at
+−61. History records these rounded values. After 30 seconds without a reading, the rounding starts over.
 
 ### Gas load shedding
 
@@ -315,11 +296,16 @@ this load shedding. A failed retry starts the next wait, and each counts as one 
 only whether it is waiting, so the integration counts from its readings: it never sees a failed attempt to open the
 valve, and setting the target to 0 or cancelling the timer also ends a wait.
 
+The four `gas_` [entities](#entities) follow it:
+
 - **Few history rows:** the failure count changes once per failure, the time once per wait as it ends, and **Gas
   retry** is set once per wait instead of counting down: about six rows per wait across the four entities.
 - **Totals** carry on across restarts and keep their long-term statistics, so a statistics graph card shows them per
   day, week or month. Only time Home Assistant saw counts. A failure while it was not reading counts if the geyser is
   still waiting when reading resumes; at startup, only a wait in its first minute counts as a failure.
+
+The [overview card](#geyser-overview-card) shows a wait as it happens, and the
+[load shedding card](#gas-load-shedding-card) the last 3 days.
 
 ### Next scheduled event
 
@@ -336,8 +322,8 @@ over from the day before. The end is the geyser's own (`presetTimer` from `GET /
 that is missing or does not fit the minutes left, its clock plus those minutes until the next 5-minute check corrects it.
 So the event changes only when a timer starts, its end is corrected, or it ends.
 
-Selecting the event on the card opens a window with what that schedule sets; **History** there opens the sensor. The
-same values are the sensor's attributes, each `null` when the schedule leaves it out or there is no event:
+The sensor's attributes say what the event sets, as the card's details window does, each `null` when the schedule
+leaves it out or there is no event:
 
 | Attribute | Value |
 |---|---|
@@ -354,9 +340,9 @@ same values are the sensor's attributes, each `null` when the schedule leaves it
 The geyser's local web interface has no password: any device on your network can use it. This integration is built so
 that it cannot be turned against the geyser:
 
-- It sends only four read-only requests: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`. A guard
-  (`custom_components/ezgeyser/guard.py`) refuses any other path, any other method, any query string, and any address
-  outside your local network before a request is sent.
+- It sends only four read-only requests: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`.
+  A guard (`custom_components/ezgeyser/guard.py`) refuses any other path, any other method, any query string, and any
+  address outside your local network before a request is sent.
 - It has no switches, buttons, numbers or other controls, and no services that change anything.
 - It never asks for or stores the geyser's Wi-Fi settings.
 
@@ -367,6 +353,13 @@ that it cannot be turned against the geyser:
   same network segment.
 - **"The geyser does not answer":** check that the geyser's web page opens at `http://<address>/` from a computer on
   the same network.
+- **A card is not in the card list:** restart Home Assistant, hard-refresh your browser, and check the logs for
+  ezGeyser setup errors. Installations without Home Assistant's `frontend` skip the cards.
+- **Card added by hand before 0.4.2:** a manually added `/local/ezgeyser-card.js` resource is replaced automatically on
+  dashboards managed in the UI; afterwards you can delete the old file from `www`. If your resources are in YAML,
+  remove the old entry yourself, or the card loads twice. The integration never edits your YAML.
+- **Cards using `entity:` or `entities:` (before 0.5.0):** they still work in YAML, but an `entity:` card breaks if
+  you rename that entity. Replace those keys with `device_id:` to use the visual editor.
 - **Debug logs:** add this to `configuration.yaml` and restart:
 
   ```yaml
@@ -384,14 +377,19 @@ python3.14 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-co
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
 ```
 
-The card is plain ES modules, with no build step: [`ezgeyser-card.js`](custom_components/ezgeyser/www/ezgeyser-card.js)
-is the element, and its opening comment maps the modules in `card/`. Its tests and format check need Node.js 22:
+The cards are plain ES modules, with no build step: [`ezgeyser-card.js`](custom_components/ezgeyser/www/ezgeyser-card.js)
+is the overview card, and its opening comment maps the modules in `card/`. Their tests and format check need Node.js
+22:
 
 ```sh
 node --test tests/*.test.mjs && npx prettier@3.6.2 --check custom_components/ezgeyser/www 'tests/*.mjs'
 ```
 
 The **Validate** workflow runs the same checks on every push, plus Home Assistant's `hassfest` and the HACS validation.
+
+The screenshots are the real cards with simulated readings, from
+[`assets/screenshots/harness.html`](assets/screenshots/harness.html). `assets/screenshots/capture.sh` regenerates them
+with Google Chrome, and stops if a scene fails the harness's layout checks.
 
 ## License
 

@@ -15,7 +15,9 @@ flags="--headless=new --lang=en-US --allow-file-access-from-files"
 # check/ (gitignored), not the README. The harness checks each scene's layout and titles it FAIL with the problems,
 # which stops this script.
 mkdir -p check
-for scene in dashboard-light dashboard-dark idle gas-heating electric-heating sensor-fault unreachable narrow details timer timer-details load-shedding load-shedding-details stress stress-dark chip-states chip-states-dark footer-check modes modes-dark timer-check timer-check-dark shedding-check shedding-check-dark shedding-narrow shedding-narrow-dark \
+for scene in dashboard-light dashboard-dark idle gas-heating electric-heating sensor-fault timer unreachable load-shedding \
+  load-shedding-backup narrow details timer-details load-shedding-gas-details load-shedding-details \
+  stress stress-dark chip-states chip-states-dark footer-check modes modes-dark timer-check timer-check-dark shedding-check shedding-check-dark shedding-narrow shedding-narrow-dark \
   shedding-retrying shedding-sheets shedding-sheets-dark load-shedding-card load-shedding-card-dark \
   shedding-card-narrow shedding-card-narrow-dark shedding-card-states shedding-card-states-dark; do
   case $scene in stress*|chip-states*|footer-check|modes*|timer-check*|shedding-*) out="check/$scene.png" ;; *) out="$scene.png" ;; esac
@@ -26,7 +28,9 @@ for scene in dashboard-light dashboard-dark idle gas-heating electric-heating se
     size=$(echo "$title" | sed -n 's:^\([0-9]*x[0-9]*\)$:\1:p')
     [ -n "$size" ] || { echo "$scene at ${scale}x: ${title:-no title}" >&2; exit 1; }
   done
+  # A transparent window, so the README scenes, whose page has no background, show only their cards on GitHub's light
+  # and dark themes alike.
   "$chrome" $flags --hide-scrollbars --force-device-scale-factor=2 --virtual-time-budget=3000 \
-    --window-size="$(echo "$size" | tr x ,)" --screenshot="$PWD/$out" "$url?s=$scene" 2>/dev/null
+    --default-background-color=00000000 --window-size="$(echo "$size" | tr x ,)" --screenshot="$PWD/$out" "$url?s=$scene" 2>/dev/null
   echo "$out ($size)"
 done
