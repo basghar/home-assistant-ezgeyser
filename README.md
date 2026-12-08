@@ -198,10 +198,14 @@ it takes a whole section's width.
     <td width="50%" align="center"><b>Dark</b><br><img src="assets/screenshots/load-shedding-history-dark.png" width="393" alt="The same load shedding history in the dark theme"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: header and range side by side, the four tiles in a row, the day strips beside the episode list"></td>
+    <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: the presets and the range arrows on one row, the four tiles in a row, the day strips beside the episode list"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 11:02 AM, first try failed; ended 12:32 PM, lit; lasted 1 h 30 min; 10 tries, 9 failed, each with its time; History and Close buttons"></td>
+    <td colspan="2" align="center"><b>Filtered by time of day</b><br><img src="assets/screenshots/load-shedding-history-filter.png" width="800" alt="Load shedding history on a wide screen, dark theme, filtered to 8:30 – 10:30 PM: the window drawn across the day strips, the episodes outside it faded, and the list showing the 2 episodes inside it under a summary"></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 11:02 AM, first try failed; ended 12:32 PM, lit; lasted 1 h 30 min; 10 tries, 9 failed, each with its time; History and Close buttons"></td>
+    <td width="50%" align="center"><b>Filtered, phone</b><br><img src="assets/screenshots/load-shedding-history-filter-light.png" width="393" alt="The same filter at a phone's width: the 8:30 – 10:30 PM pill over the strips, and the chip that clears it above the summary and the 2 episodes"></td>
   </tr>
 </table>
 
@@ -211,6 +215,9 @@ it takes a whole section's width.
 - **Tiles:** the episodes, the tries, the time without gas and the longest episode.
 - **By day:** up to 7 days, a strip per day like the card's, with the tries. Longer ranges have a bar per day of
   time without gas. Days older than the recorded history are marked **No history**.
+- **Time of day:** on the strips, drag across the days to list only the episodes at that time of day, with a summary.
+  Drag the window to move it, or its edges to resize it; the arrow keys work too. Tap outside it, or the × on its chip,
+  to clear it. It stays when the range changes, until the chart shows bars.
 - **Episodes:** newest first. Tap one to see when each try failed and when the flame lit. Its **History** button
   opens Home Assistant's History page for that time.
 

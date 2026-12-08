@@ -2,14 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EPISODES_SHOWN,
+  FILTER_STEP,
   MAX_DAYS,
   PRESETS,
   PRESET_DAYS,
+  STRIP_DAYS,
+  activeFilter,
   atToday,
   customRange,
   detailsRequest,
   detailsView,
   episodeDetails,
+  filterDays,
+  filterDrag,
+  filterDragEnd,
+  filterDragTo,
+  filterKey,
+  filterLabel,
+  filterSummary,
+  hasStrips,
   historyStart,
   presetRange,
   rangeWindows,
@@ -611,4 +622,241 @@ test('chips drop AM/PM only; a 24-hour or prefixed clock stays as it is', () => 
     ko.every((t) => /^\D+\s?6:\d\d$/.test(t)),
     ko.join(),
   );
+});
+
+// The time-of-day filter
+
+const WEEK_RANGE = presetRange('week', NOW, ZONE);
+const WEEK_WINDOWS = rangeWindows(WEEK_RANGE, ZONE);
+const minutes = (h, m = 0) => h * 60 + m;
+
+test('the filter comes with the strips: up to 7 days', () => {
+  assert.equal(STRIP_DAYS, 7);
+  assert.equal(FILTER_STEP, 15);
+  assert.equal(hasStrips(presetRange('today', NOW, ZONE)), true);
+  assert.equal(hasStrips(WEEK_RANGE), true);
+  assert.equal(hasStrips(customRange('2026-12-01', '2026-12-07', NOW, ZONE)), true);
+  assert.equal(hasStrips(customRange('2026-11-30', '2026-12-07', NOW, ZONE)), false);
+  assert.equal(hasStrips(presetRange('month', NOW, ZONE)), false);
+  // Shorter than 15 minutes (a drag just begun) is no filter.
+  assert.equal(activeFilter({ from: 600, to: 600 }), null);
+  assert.equal(activeFilter(null), null);
+  assert.deepEqual(activeFilter({ from: 600, to: 615 }), { from: 600, to: 615 });
+});
+
+test('an episode matches on each shown day where any part of it overlaps the filter', () => {
+  const days = (e, from, to) => filterDays(e, { from, to }, WEEK_WINDOWS, NOW).map((d) => d.start);
+  const evening = episode(at(7, 22, 5), at(7, 23, 12), 7, 'stopped');
+  assert.deepEqual(days(evening, minutes(20, 30), minutes(22, 30)), [WEEK_WINDOWS[1].start]);
+  // Touching an edge is not overlapping.
+  assert.deepEqual(days(evening, minutes(23, 15), minutes(24)), []);
+  assert.deepEqual(days(evening, minutes(21), minutes(22)), []);
+  assert.deepEqual(days(evening, minutes(23), minutes(23, 15)), [WEEK_WINDOWS[1].start]);
+  // Crossing midnight: it counts on the first day in the late evening and on the next in the small hours.
+  const late = episode(at(6, 23, 30), at(7, 0, 40), 7, 'stopped');
+  assert.deepEqual(days(late, minutes(23), minutes(24)), [WEEK_WINDOWS[2].start]);
+  assert.deepEqual(days(late, 0, minutes(1)), [WEEK_WINDOWS[1].start]);
+  assert.deepEqual(days(late, 0, minutes(24)), [WEEK_WINDOWS[1].start, WEEK_WINDOWS[2].start]);
+  assert.deepEqual(days(late, minutes(1), minutes(23)), []);
+  // Ongoing: up to now (10:13), and no further.
+  const ongoing = episode(at(8, 9, 41), NOW, 3, 'ongoing');
+  assert.deepEqual(days(ongoing, minutes(10), minutes(10, 15)), [WEEK_WINDOWS[0].start]);
+  assert.deepEqual(days(ongoing, minutes(10, 15), minutes(11)), []);
+  assert.deepEqual(filterDays(ongoing, { from: minutes(10, 15), to: minutes(11) }, WEEK_WINDOWS, at(8, 10, 30)), [
+    WEEK_WINDOWS[0],
+  ]);
+  // A wait under a minute still counts as its minute.
+  const blip = episode(at(5, 14, 0, 10), at(5, 14, 0, 40), 1, 'stopped');
+  assert.deepEqual(days(blip, minutes(14), minutes(14, 15)), [WEEK_WINDOWS[3].start]);
+});
+
+test('the filter label says a shared AM/PM once', () => {
+  const label = (from, to, hass = HASS) => plain(filterLabel({ from, to }, hass));
+  assert.equal(label(minutes(20, 30), minutes(22, 30)), '8:30 – 10:30 PM');
+  assert.equal(label(minutes(11, 30), minutes(13)), '11:30 AM – 1:00 PM');
+  assert.equal(label(0, minutes(1)), '12:00 – 1:00 AM');
+  assert.equal(label(minutes(23), minutes(24)), '11:00 PM – 12:00 AM');
+  assert.equal(label(0, minutes(24)), '12:00 – 12:00 AM');
+  // The user's 24-hour clock, whatever the display zone.
+  const h24 = { ...HASS, locale: { ...HASS.locale, time_format: '24' }, config: { time_zone: 'Pacific/Auckland' } };
+  assert.equal(label(minutes(20, 30), minutes(22, 30), h24), '20:30 – 22:30');
+});
+
+test('the summary counts the episodes and the days, the time without gas and when they started', () => {
+  const summary = (episodes, filter) =>
+    filterSummary(
+      episodes.map((e) => ({ episode: e, days: filterDays(e, filter, WEEK_WINDOWS, NOW) })),
+      { hass: HASS, now: NOW },
+    );
+  const plainSummary = (s) => ({ title: s.title, text: plain(s.text) });
+  const three = [
+    episode(at(7, 21, 9), at(7, 22, 8), 6, 'stopped'),
+    episode(at(6, 21, 0), at(6, 22, 3), 7, 'stopped'),
+    episode(at(5, 21, 0), at(5, 21, 51), 5, 'stopped'),
+  ];
+  assert.deepEqual(plainSummary(summary(three, { from: minutes(20, 30), to: minutes(22, 30) })), {
+    title: '3 episodes on 3 days',
+    text: '2 h 53 min without gas · started between 9:00 PM and 9:09 PM',
+  });
+  assert.deepEqual(plainSummary(summary(three.slice(1), { from: minutes(20, 30), to: minutes(22, 30) })), {
+    title: '2 episodes on 2 days',
+    text: '1 h 54 min without gas · started at 9:00 PM',
+  });
+  // One episode across midnight, found on both days.
+  const late = [episode(at(6, 23, 30), at(7, 0, 40), 7, 'stopped')];
+  assert.deepEqual(plainSummary(summary(late, { from: minutes(23), to: minutes(24) })), {
+    title: '1 episode on 1 day',
+    text: '1 h 10 min without gas · started at 11:30 PM',
+  });
+  assert.equal(summary(late, { from: 0, to: minutes(24) }).title, '1 episode on 2 days');
+  assert.deepEqual(filterSummary([], { hass: HASS, now: NOW }), {
+    title: 'No episodes in this time',
+    text: 'Drag a wider range, or clear the filter.',
+  });
+});
+
+test('the keyboard moves, resizes, starts and clears the filter', () => {
+  const f = (from, to) => ({ from: minutes(...from), to: minutes(...to) });
+  const set = f([20, 30], [22, 30]);
+  // No filter: an arrow starts an hour at noon; other keys do nothing (Escape still closes the window).
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+    assert.deepEqual(filterKey(null, key), f([12], [13]));
+  }
+  for (const key of ['Escape', 'Delete', 'Backspace', 'PageUp', 'Home', 'End', 'a']) {
+    assert.equal(filterKey(null, key), undefined);
+  }
+  assert.deepEqual(filterKey({ from: 600, to: 600 }, 'ArrowRight'), f([12], [13]), 'a drag just begun is none');
+  // Moves by 15 minutes and by an hour, kept inside the day.
+  assert.deepEqual(filterKey(set, 'ArrowRight'), f([20, 45], [22, 45]));
+  assert.deepEqual(filterKey(set, 'ArrowLeft'), f([20, 15], [22, 15]));
+  assert.deepEqual(filterKey(set, 'PageUp'), f([21, 30], [23, 30]));
+  assert.deepEqual(filterKey(set, 'PageDown'), f([19, 30], [21, 30]));
+  assert.deepEqual(filterKey(f([22], [23, 30]), 'PageUp'), f([22, 30], [24]));
+  assert.deepEqual(filterKey(f([0, 15], [1]), 'PageDown'), f([0], [0, 45]));
+  assert.deepEqual(filterKey(f([0], [1]), 'ArrowLeft'), f([0], [1]));
+  assert.deepEqual(filterKey(set, 'Home'), f([0], [2]));
+  assert.deepEqual(filterKey(set, 'End'), f([22], [24]));
+  // Shift: the end edge, at least 15 minutes long and up to midnight.
+  assert.deepEqual(filterKey(set, 'ArrowRight', true), f([20, 30], [22, 45]));
+  assert.deepEqual(filterKey(set, 'ArrowLeft', true), f([20, 30], [22, 15]));
+  assert.deepEqual(filterKey(f([20, 30], [20, 45]), 'ArrowLeft', true), f([20, 30], [20, 45]));
+  assert.deepEqual(filterKey(f([23], [24]), 'ArrowRight', true), f([23], [24]));
+  for (const key of ['Escape', 'Delete', 'Backspace']) assert.equal(filterKey(set, key), null);
+  assert.equal(filterKey(set, 'Enter'), undefined);
+});
+
+test('a drag starts, moves or resizes the filter, snapped to 15 minutes', () => {
+  const width = 1440; // a pixel a minute
+  // Anywhere without a filter: a new one from there, as far as the drag goes (either way).
+  let drag = filterDrag(null, 1237, width);
+  assert.deepEqual([drag.mode, drag.filter], ['new', { from: 1230, to: 1230 }]);
+  assert.deepEqual(filterDragTo(drag, 1352, width), { from: 1230, to: 1350 });
+  assert.deepEqual(filterDragTo(drag, 1100, width), { from: 1095, to: 1230 });
+  assert.deepEqual(filterDragTo(drag, 2000, width), { from: 1230, to: 1440 }, 'never past midnight');
+  // A tap leaves none.
+  assert.equal(filterDragEnd(drag.filter), null);
+  assert.deepEqual(filterDragEnd({ from: 1230, to: 1245 }), { from: 1230, to: 1245 });
+  const set = { from: 1230, to: 1350 };
+  // Inside: moves it, kept in the day.
+  drag = filterDrag(set, 1290, width);
+  assert.equal(drag.mode, 'move');
+  assert.deepEqual(filterDragTo(drag, 1320, width), { from: 1260, to: 1380 });
+  assert.deepEqual(filterDragTo(drag, 1440, width), { from: 1320, to: 1440 });
+  assert.deepEqual(filterDragTo(drag, 0, width), { from: 0, to: 120 });
+  // Within 10 px of an edge: that edge moves, the other stays.
+  drag = filterDrag(set, 1222, width);
+  assert.equal(drag.mode, 'edge');
+  assert.deepEqual(filterDragTo(drag, 1180, width), { from: 1185, to: 1350 });
+  drag = filterDrag(set, 1358, width);
+  assert.deepEqual(filterDragTo(drag, 1400, width), { from: 1230, to: 1395 });
+  // Dragged past the other edge, it turns around it.
+  assert.deepEqual(filterDragTo(drag, 1100, width), { from: 1095, to: 1230 });
+  // Outside: a new one, dropping the old.
+  drag = filterDrag(set, 600, width);
+  assert.deepEqual([drag.mode, drag.filter], ['new', { from: 600, to: 600 }]);
+  // The edge zone is pixels, whatever the width.
+  assert.equal(filterDrag(set, (1230 / 1440) * 300 + 9, 300).mode, 'edge');
+});
+
+test('the filtered week: faded strips, the pill, the chip and summary, and every match listed', () => {
+  const evenings = [
+    ...WEEK,
+    episode(at(6, 21, 9), at(6, 21, 59), 5, 'stopped'),
+    episode(at(2, 20, 0), at(2, 20, 50), 5, 'stopped'),
+    episode(at(4, 21, 0), at(4, 21, 30), 3, 'lit'),
+  ];
+  const plainView = view(WEEK_RANGE, evenings);
+  // Without a filter: the hint, the first 6.
+  assert.deepEqual(plainView.filter, { label: null, valueText: 'No time filter', from: null, to: null });
+  assert.equal(plainView.episodes.length, 9);
+  assert.ok(plainView.chart.rows.every((r) => r.bands.every((b) => !b.dim) && r.dots.every((d) => !d.dim)));
+
+  const v = view(WEEK_RANGE, evenings, { filter: { from: minutes(20, 30), to: minutes(22, 30) } });
+  const filter = { ...v.filter, label: plain(v.filter.label) };
+  assert.deepEqual(filter, {
+    label: '8:30 – 10:30 PM',
+    valueText: plain(`Showing episodes between ${v.filter.label}`),
+    clearLabel: v.filter.clearLabel,
+    from: 1230,
+    to: 1350,
+    left: '85.42%',
+    width: '8.33%',
+    pill: { before: '0 1.116 89.58%', after: '0 9.600 10.42%' },
+    summary: v.filter.summary,
+  });
+  assert.equal(plain(v.filter.valueText), 'Showing episodes between 8:30 – 10:30 PM');
+  assert.equal(plain(v.filter.clearLabel), 'Clear time filter 8:30 – 10:30 PM');
+  assert.deepEqual(
+    { title: v.filter.summary.title, text: plain(v.filter.summary.text) },
+    { title: '5 episodes on 5 days', text: '3 h 47 min without gas · started between 8:00 PM and 10:05 PM' },
+  );
+  // Every match, newest first; no "Show all" cut.
+  assert.deepEqual(
+    v.episodes.map((e) => [e.when, plain(e.time)]),
+    [
+      ['Mon, Dec 7', '10:05 – 11:12 PM'],
+      ['Sun, Dec 6', '9:09 – 9:59 PM'],
+      ['Fri, Dec 4', '9:00 – 9:30 PM'],
+      ['Thu, Dec 3', '9:15 – 9:45 PM'],
+      ['Wed, Dec 2', '8:00 – 8:50 PM'],
+    ],
+  );
+  // The strips fade the others, their flame dots too; the tiles stay the whole range's.
+  const [today, monday] = v.chart.rows;
+  assert.deepEqual(today.bands, [{ left: '40.35%', width: '2.22%', ongoing: true, dim: true }]);
+  assert.deepEqual(
+    monday.bands.map((b) => Boolean(b.dim)),
+    [true, false],
+  );
+  assert.deepEqual(monday.dots, [{ left: '61.81%', dim: true }]);
+  assert.deepEqual(v.tiles, plainView.tiles);
+
+  // Nothing in the filter.
+  const none = view(WEEK_RANGE, evenings, { filter: { from: minutes(3), to: minutes(5) } });
+  assert.deepEqual(none.episodes, []);
+  assert.equal(none.filter.summary.title, 'No episodes in this time');
+  assert.ok(none.chart.rows.every((r) => r.bands.every((b) => b.dim)));
+  // A drag just begun is no filter yet.
+  assert.equal(view(WEEK_RANGE, evenings, { filter: { from: 600, to: 600 } }).filter.label, null);
+  // Bars and the empty state have no filter.
+  const month = view(presetRange('month', NOW, ZONE), MONTH, { filter: { from: 1230, to: 1350 } });
+  assert.equal(month.chart.kind, 'bars');
+  assert.equal(month.filter, null);
+  assert.equal(month.episodes.length, MONTH.length);
+  assert.equal(view(WEEK_RANGE, [], { filter: { from: 1230, to: 1350 } }).filter, null);
+});
+
+test('the pill spacers centre it on the filter and keep it over the axis', () => {
+  const pill = (from, to) => view(WEEK_RANGE, WEEK, { filter: { from, to } }).filter.pill;
+  assert.deepEqual(pill(690, 750), { before: '0 2.000 50.00%', after: '0 2.000 50.00%' });
+  assert.deepEqual(pill(0, 60), { before: '0 48.000 2.08%', after: '0 1.021 97.92%' });
+  // Each spacer's shrink factor times its share is the same, so both give way alike.
+  for (const [from, to] of [
+    [0, 15],
+    [1230, 1350],
+    [1425, 1440],
+  ]) {
+    const [b, a] = [pill(from, to).before, pill(from, to).after].map((flex) => flex.split(' ').map(parseFloat));
+    assert.ok(Math.abs(b[1] * b[2] - a[1] * a[2]) < 1, `${from}–${to}`);
+  }
 });

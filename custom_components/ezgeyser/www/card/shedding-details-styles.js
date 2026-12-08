@@ -1,7 +1,8 @@
 // The load shedding details window and the episode window over it (both native <dialog>s in the card's shadow root,
 // outside ha-card). The colours add the details design's tokens to the card's (shedding-styles.js). The window's
-// layout follows its own width (container queries on .frame): wide from 720 px (header and range side by side, the
-// tiles in one row, the chart and the episode list side by side), one column below, and the narrow tweaks under 360 px.
+// layout follows its own width (container queries on .frame): wide from 720 px (the presets and the range arrows side
+// by side, the tiles in one row, the chart and the episode list side by side), one column below, and the narrow tweaks
+// under 360 px.
 export const DETAILS_STYLE = `
 /* Colours, light theme */
 :host {
@@ -13,6 +14,7 @@ export const DETAILS_STYLE = `
   --dialog: #FBF8FF;
   --track: #DEDCE5;
   --hatch-line: #DEDCE5;
+  --filter-tint: rgba(59, 87, 166, .14);
 }
 
 /* Dark theme */
@@ -25,6 +27,7 @@ export const DETAILS_STYLE = `
   --dialog: #2A2A2F;
   --track: #34343A;
   --hatch-line: #34343A;
+  --filter-tint: rgba(180, 197, 255, .14);
 }
 
 /* The details window: the whole viewport, with its own scroll. On a phone the sheet fills it edge to edge; wider, it
@@ -90,41 +93,37 @@ dialog.history::backdrop {
   outline-offset: 2px;
 }
 
-/* Header (title, the geyser's name, the badge) and the close button, then the range */
+/* Header (title and the geyser's name, the close button on their right), then the range */
 .top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "head close" "range range";
-  align-items: center;
-  column-gap: 4px;
-  row-gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 .head {
-  grid-area: head;
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 .close-button {
-  grid-area: close;
-  width: 40px;
-  height: 40px;
-  margin: -4px -10px -4px 0;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
   padding: 0;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 20px;
+  border-radius: 22px;
   background: transparent;
-  color: var(--secondary);
+  color: var(--text);
 }
 .close-button svg {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
 }
 .range-picker {
-  grid-area: range;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -386,10 +385,13 @@ dialog.history::backdrop {
 }
 
 /* Strips, up to 7 days: the day, its strip (the overview's) and its tries */
-.strip-rows {
+.strip-rows, .filter-rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.filter-rows {
+  position: relative;
 }
 .strip-row {
   display: flex;
@@ -471,6 +473,145 @@ dialog.history::backdrop {
 }
 .swatch-ongoing {
   background: repeating-linear-gradient(135deg, var(--band) 0 3px, var(--warn-bg) 3px 6px);
+}
+
+/* The time-of-day filter, over the strips: the pill with its range above them (or the hint), the filter across every
+   row with a handle on each edge, and the episodes outside it faded. The slider and the pill keep to the strips,
+   between the day and tries columns; the hint may run on over the tries. */
+.filter-head {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  padding-left: 60px;
+}
+.filter-pill-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin-right: 60px;
+}
+.filter-pill-row > span {
+  min-width: 0;
+}
+.sheet .filter-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--on-primary);
+  background: var(--primary);
+}
+.filter-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--secondary);
+}
+.filter-hint-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.filter-area {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: 60px;
+  right: 60px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  border-radius: 4px;
+}
+.sheet .filter-area:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.filter-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border-left: 2px solid var(--primary);
+  border-right: 2px solid var(--primary);
+  background: var(--filter-tint);
+  cursor: grab;
+}
+.filter-handle {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 28px;
+  margin-top: -14px;
+  border-radius: 4px;
+  background: var(--primary);
+  cursor: ew-resize;
+}
+.filter-handle.start {
+  left: -5px;
+}
+.filter-handle.end {
+  right: -5px;
+}
+.history .band.dim, .history .dot.dim {
+  opacity: .28;
+}
+.swatch-filter {
+  width: 14px;
+  height: 10px;
+  border-radius: 0;
+  border-left: 2px solid var(--primary);
+  border-right: 2px solid var(--primary);
+  background: var(--filter-tint);
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+.filter-chip-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.filter-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--dialog);
+}
+.filter-summary-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.filter-summary-text {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--secondary);
 }
 
 /* Bars, beyond 7 days: time without gas per day, under a round scale, with days before the history hatched */
@@ -566,6 +707,8 @@ dialog.history::backdrop {
   min-width: 0;
 }
 .list-head {
+  align-items: center;
+  min-height: 32px;
   padding-bottom: 4px;
 }
 .episode-row {
@@ -641,18 +784,26 @@ dialog.history::backdrop {
   color: var(--primary);
 }
 
-/* Wide: header and range side by side, the tiles in one row, then the chart and the list side by side */
+/* Wide: the presets on the left and the range arrows on the right of one row (wrapping when tight), the tiles in one
+   row, then the chart and the list side by side */
 @container history (min-width: 720px) {
-  .top {
-    grid-template-columns: minmax(260px, 1fr) minmax(380px, 520px) auto;
-    grid-template-areas: "head range close";
-    column-gap: 32px;
+  .range-picker {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 24px;
   }
-  .close-button {
-    margin: 0 -10px 0 -20px;
+  .presets {
+    flex: 0 1 440px;
+    min-width: 280px;
+  }
+  .stepper {
+    flex: none;
+    min-width: 260px;
   }
   .custom {
-    align-self: flex-end;
+    align-self: flex-start;
     width: 100%;
     max-width: 520px;
   }
@@ -674,12 +825,9 @@ dialog.history::backdrop {
   }
 }
 
-/* Narrow: two-line episode rows, the hour axis without the 12 AM ends, smaller tile values, a narrower day column;
-   the badge keeps its icon only (it still names itself), so the title keeps its room beside the close button */
+/* Narrow: two-line episode rows, the hour axis without the 12 AM ends, smaller tile values, narrower day and tries
+   columns (the filter's slider and pill keep to the strips between them), and room for the hint on two lines */
 @container history (max-width: 359px) {
-  .head .badge > span {
-    display: none;
-  }
   .episode-inline, .hours-end-label {
     display: none;
   }
@@ -694,6 +842,17 @@ dialog.history::backdrop {
   }
   .strip-tries, .hours-end {
     width: 48px;
+  }
+  .filter-head {
+    min-height: 32px;
+    padding-left: 52px;
+  }
+  .filter-pill-row {
+    margin-right: 56px;
+  }
+  .filter-area {
+    left: 52px;
+    right: 56px;
   }
 }
 

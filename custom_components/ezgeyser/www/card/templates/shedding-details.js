@@ -1,15 +1,16 @@
 // The load shedding details window's markup, in two parts the card writes separately, so a minute's re-render of the
 // data never touches the range controls (or a date input being typed in): detailsControls() is the header, the range
 // presets and arrows and the custom range panel; detailsContent() is the loading or error message, or the notice, the
-// empty state, the tiles, the chart and the episode list. `view` is detailsView() (shedding-details.js). The layout
-// (wide, single column, narrow) is the stylesheet's, from the window's width.
+// empty state, the tiles, the chart (with its time-of-day filter) and the episode list. `view` is detailsView()
+// (shedding-details.js). The layout (wide, single column, narrow) is the stylesheet's, from the window's width.
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 import { EPISODES_SHOWN } from '../shedding-details.js';
-import { BADGE, CHEVRON_RIGHT, OUTCOME_ICONS, strip, svg } from './shedding-overview.js';
+import { CHEVRON_RIGHT, OUTCOME_ICONS, strip, svg } from './shedding-overview.js';
 
 const CHEVRON_LEFT = 'M15 6l-6 6l6 6';
 const INFO = 'M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 9h.01M11 12h1v4h1';
+const DRAG = 'M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3';
 
 export const DETAILS_MESSAGES = {
   loading: 'Loading the history…',
@@ -63,7 +64,8 @@ const customPanel = (custom, draft) => html`
     </div>
   </div>`;
 
-export function detailsControls({ name, shedding, view, draft }) {
+// The header has no Load shedding badge: its title already says load shedding (the dashboard card keeps it).
+export function detailsControls({ name, view, draft }) {
   return html`
     <div class="top">
       <div class="head">
@@ -71,11 +73,10 @@ export function detailsControls({ name, shedding, view, draft }) {
           <h2 class="title" id="history-title">Gas load shedding</h2>
           <div class="device" title="${name}">${name}</div>
         </div>
-        ${shedding && BADGE}
+        <button type="button" class="close-button" data-close data-key="close" aria-label="Close">
+          ${svg(PATHS.close, 'close-icon')}
+        </button>
       </div>
-      <button type="button" class="close-button" data-close data-key="close" aria-label="Close">
-        ${svg(PATHS.close, 'close-icon')}
-      </button>
       <div class="range-picker">${presets(view, Boolean(draft))}${stepper(view)}</div>
     </div>
     ${draft && customPanel(view.custom, draft)}`;
@@ -127,18 +128,51 @@ const HOURS = html`
     <span class="hours-end"></span>
   </div>`;
 
-const legend = (ongoing) => html`
+const legend = (ongoing, filtered) => html`
   <div class="legend">
     <span class="key"><span class="swatch swatch-band"></span>Without gas</span>
     <span class="key"><span class="swatch swatch-lit"></span>Flame lit</span>
     ${ongoing && html`<span class="key"><span class="swatch swatch-ongoing"></span>Ongoing</span>`}
+    ${filtered && html`<span class="key"><span class="swatch swatch-filter"></span>Filtered time</span>`}
   </div>`;
 
-const strips = (chart, ongoing) => html`
+// Over the strips: the filter's range in a pill above it (centred by the spacers around it), or the hint when there is
+// none.
+const filterHead = (filter) => html`
+  <div class="filter-head">
+    ${
+      filter.label
+        ? html`
+          <span class="filter-pill-row" aria-hidden="true">
+            <span style="flex: ${filter.pill.before}"></span><span class="filter-pill">${filter.label}</span><span
+                  style="flex: ${filter.pill.after}"></span>
+          </span>`
+        : html`<span class="filter-hint">${svg(DRAG, 'filter-hint-icon')}Drag across the days to filter by time of day</span>`
+    }
+  </div>`;
+
+// The time-of-day filter over the strip rows: one slider for the pointer and the keyboard (the card handles both), with
+// the filter drawn across every row and a handle on each edge.
+const filterArea = (filter) => html`
+  <div class="filter-area" role="slider" tabindex="0" data-time-filter data-key="time-filter"
+       aria-label="Time of day filter" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="${filter.from ?? 0}"
+       aria-valuetext="${filter.valueText}">
+    ${
+      filter.label &&
+      html`<span class="filter-window" style="left: ${filter.left}; width: ${filter.width}"><span
+             class="filter-handle start"></span><span class="filter-handle end"></span></span>`
+    }
+  </div>`;
+
+const strips = (chart, ongoing, filter) => html`
   <div class="chart">
     <h3 class="section-title">By day</h3>
-    <div class="strip-rows">${chart.rows.map(stripRow)}${HOURS}</div>
-    ${legend(ongoing)}
+    ${filter && filterHead(filter)}
+    <div class="strip-rows">
+      <div class="filter-rows">${chart.rows.map(stripRow)}${filter && filterArea(filter)}</div>
+      ${HOURS}
+    </div>
+    ${legend(ongoing, Boolean(filter?.label))}
   </div>`;
 
 const barClass = (bar) => ['bar', bar.ongoing && 'ongoing', bar.missing && 'missing'].filter(Boolean).join(' ');
@@ -199,14 +233,29 @@ const episodeRow = (e) => html`
     ${svg(CHEVRON_RIGHT, 'episode-chevron')}
   </button>`;
 
-const episodeList = (episodes, showAll) => {
-  const shown = showAll ? episodes : episodes.slice(0, EPISODES_SHOWN);
+// With a time-of-day filter: its chip (which clears it) for "Newest first", the summary, and every episode it finds.
+const episodeList = (episodes, showAll, filter) => {
+  const filtered = Boolean(filter?.label);
+  const shown = showAll || filtered ? episodes : episodes.slice(0, EPISODES_SHOWN);
   return html`
     <div class="episode-list">
       <div class="section-head list-head">
         <h3 class="section-title">Episodes</h3>
-        <div class="section-note">Newest first</div>
+        ${
+          filtered
+            ? html`<button type="button" class="filter-chip" data-clear-filter data-key="clear-filter"
+                           aria-label="${filter.clearLabel}">${filter.label}${svg(PATHS.close, 'filter-chip-icon', 2.2)}</button>`
+            : html`<div class="section-note">Newest first</div>`
+        }
       </div>
+      ${
+        filtered &&
+        html`
+          <div class="filter-summary" role="status">
+            <div class="filter-summary-title">${filter.summary.title}</div>
+            <div class="filter-summary-text">${filter.summary.text}</div>
+          </div>`
+      }
       ${shown.map(episodeRow)}
       ${
         shown.length < episodes.length &&
@@ -227,9 +276,9 @@ export function detailsContent({ state, view, showAll }) {
         : html`
           <div class="data">
             ${tiles(view.tiles)}
-            ${view.chart?.kind === 'strips' && strips(view.chart, view.ongoing)}
+            ${view.chart?.kind === 'strips' && strips(view.chart, view.ongoing, view.filter)}
             ${view.chart?.kind === 'bars' && bars(view.chart)}
-            ${episodeList(view.episodes, showAll)}
+            ${episodeList(view.episodes, showAll, view.filter)}
           </div>`
     }`;
 }

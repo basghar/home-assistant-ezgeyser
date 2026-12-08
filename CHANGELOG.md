@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2 (2026-12-09)
+
+- Load shedding history: a time-of-day filter. Drag across the day strips to pick a time window, snapped to 15
+  minutes; drag it to move it or its edges to resize it, or use the arrow keys. Episodes outside it fade in the strips,
+  and the list shows every episode inside it, with how many on how many days, the time without gas and when they
+  started. Tap outside the window, or the × on its chip, to clear it. It stays when the range changes while the chart
+  has strips, and the tiles keep counting the whole range.
+- Load shedding history: the close button moves onto the title row, the window drops the Load shedding badge (the
+  card keeps it), and on a wide screen the presets and the range arrows share one row.
+
 ## 0.8.1 (2026-12-09)
 
 - Load shedding card: **History ›** in the footer opens the load shedding history full screen. Pick **Today**,

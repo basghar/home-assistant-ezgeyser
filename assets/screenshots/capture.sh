@@ -9,12 +9,13 @@ url="file://$PWD/harness.html"
 # The card is ES modules, which Chrome only loads from file:// pages with this flag.
 flags="--headless=new --lang=en-US --allow-file-access-from-files"
 # The stress scenes check that the widest values still fit, the chip-states scenes every status chip state, the
-# footer-check scene every footer layout, the modes scenes every heating mode, the timer-check scenes both timer
-# ends, the shedding scenes every load-shedding state, its narrow widths, a retry and its details windows, and the
+# footer-check scene every footer layout, the modes scenes every heating mode, the timer-check scenes both timer ends,
+# the shedding scenes every load-shedding state, its narrow widths, a retry and its details windows, and the
 # shedding-card scenes the load shedding card at 300 px, loading, history unavailable and missing entities, and the
-# shedding-history scenes its details window at 300 px, over 30 days, with the custom range panel and with nothing in
-# range; they go to check/ (gitignored), not the README. The harness checks each scene's layout and titles it FAIL with the problems,
-# which stops this script.
+# shedding-history scenes its details window at 300 px, over 30 days, with the custom range panel, with nothing in
+# range, and with the time-of-day filter at 300 px, at either end of the day and finding nothing; they go to check/
+# (gitignored), not the README. The harness checks each scene's layout and titles it FAIL with the problems, which stops
+# this script.
 mkdir -p check
 for scene in dashboard-light dashboard-dark idle gas-heating electric-heating sensor-fault timer unreachable load-shedding \
   load-shedding-backup narrow details timer-details load-shedding-gas-details load-shedding-details \
@@ -22,7 +23,8 @@ for scene in dashboard-light dashboard-dark idle gas-heating electric-heating se
   shedding-retrying shedding-sheets shedding-sheets-dark load-shedding-card load-shedding-card-dark \
   shedding-card-narrow shedding-card-narrow-dark shedding-card-states shedding-card-states-dark \
   load-shedding-history load-shedding-history-dark load-shedding-history-wide load-shedding-episode \
-  shedding-history-check shedding-history-check-dark; do
+  load-shedding-history-filter load-shedding-history-filter-light \
+  shedding-history-check shedding-history-check-dark shedding-history-filter-check shedding-history-filter-check-dark; do
   case $scene in stress*|chip-states*|footer-check|modes*|timer-check*|shedding-*) out="check/$scene.png" ;; *) out="$scene.png" ;; esac
   # Checked at 1x and at the screenshots' 2x, where the thin borders are half as wide.
   for scale in 1 2; do

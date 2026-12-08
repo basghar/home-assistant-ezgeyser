@@ -267,12 +267,24 @@ const SCENES = {
   'load-shedding-history-dark': {dark:true, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['week']},
   'load-shedding-history-wide': {dark:false, readme:true, columns:[1200], cards:['shedMaster'], shedding:true, history:['week']},
   'load-shedding-episode': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['episode']},
+  // The time-of-day filter, dragged across the strips from 8:30 to 10:30 PM as the design: wide in dark, and at a
+  // phone's width in light. `filter` is each card's drag, in minutes after midnight.
+  'load-shedding-history-filter': {dark:true, readme:true, columns:[1200], cards:['shedMaster'], shedding:true,
+    history:['week'], filter:[[1230, 1350]]},
+  'load-shedding-history-filter-light': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true,
+    history:['week'], filter:[[1230, 1350]]},
   // The details window at 300 px (the narrow layout), 30 days (older than the history: the notice and hatched bars),
   // the custom range panel, and a geyser with no load shedding in the range. Not in the README.
   'shedding-history-check': {dark:false, columns:[300,440,440,440],
     cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
   'shedding-history-check-dark': {dark:true, columns:[300,440,440,440],
     cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
+  // The filter at 300 px, at either end of the day (the pill keeps over the strips), and one that finds nothing at
+  // 440 and 300 px. Not in the README.
+  'shedding-history-filter-check': {dark:false, columns:[300,300,300,440,300], cards:Array(5).fill('shedMaster'),
+    shedding:true, history:Array(5).fill('week'), filter:[[1230, 1350], [0, 60], [1380, 1440], [180, 300], [180, 300]]},
+  'shedding-history-filter-check-dark': {dark:true, columns:[300,300,300,440,300], cards:Array(5).fill('shedMaster'),
+    shedding:true, history:Array(5).fill('week'), filter:[[1230, 1350], [0, 60], [1380, 1440], [180, 300], [180, 300]]},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -392,8 +404,22 @@ function checkShedding(cards, open) {
 // its width means (the tiles in one row when wide, two-line episode rows when narrow), nothing outside the window's
 // border, and the texts that never shorten in full. The episode window: open, with a chip per try.
 const HISTORY_FULL = ['.tile-value', '.range-label', '.preset', '.episode-when', '.episode-duration', '.outcome',
-  '.strip-tries', '.strip-day', '.section-note', '.empty-title', '.notice', '.custom-hint'];
-function checkHistory(cards, actions) {
+  '.strip-tries', '.strip-day', '.section-note', '.empty-title', '.notice', '.custom-hint', '.filter-pill', '.filter-chip'];
+// A scene's filter: its pill over the strips, with the range it was dragged to, and the chip and summary in the list.
+function checkFilter(root, at, filter) {
+  const problems = [];
+  const pill = root.querySelector('.filter-pill'), area = root.querySelector('.filter-area');
+  if (!filter) return root.querySelector('.filter-window') ? [`${at}: a filter is set`] : [];
+  if (!pill || !area || !root.querySelector('.filter-chip') || !root.querySelector('.filter-summary')) {
+    return [`${at}: no filter`];
+  }
+  const p = pill.getBoundingClientRect(), a = area.getBoundingClientRect();
+  if (p.left < a.left - .5 || p.right > a.right + .5) problems.push(`${at}: the pill leaves the strips`);
+  const now = area.getAttribute('aria-valuenow');
+  if (Number(now) !== filter[0]) problems.push(`${at}: filter from ${now}, not ${filter[0]}`);
+  return problems;
+}
+function checkHistory(cards, actions, filters = []) {
   const problems = [];
   cards.forEach(([id, card], i) => {
     const root = card.shadowRoot, sheet = root.querySelector('.sheet'), box = sheet.getBoundingClientRect();
@@ -419,6 +445,8 @@ function checkHistory(cards, actions) {
       const episode = root.querySelector('dialog.episode-window');
       if (!episode.open || !episode.querySelector('.try.lit')) problems.push(`${at}: no episode window`);
     }
+    if (root.querySelector('.head .badge')) problems.push(`${at}: a badge in the window`);
+    if (actions[i] === 'week') problems.push(...checkFilter(root, at, filters[i]));
   });
   return problems;
 }
@@ -472,6 +500,22 @@ const WINDOW_STYLE = `ha-card{display:none}
   dialog.history::backdrop,dialog.episode-window::backdrop{background:none}
   .sheet{padding:14px 16px 16px;border:1px solid var(--line);border-radius:16px}`;
 const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+// A mouse drag across the strips from one time of day to another, as pointer events on the slider; each move writes the
+// window again, so every event goes to the slider as it is then.
+async function dragFilter(root, [from, to]) {
+  const area = () => root.querySelector('.filter-area');
+  const point = minutes => {
+    const box = area().getBoundingClientRect();
+    return {clientX:box.left + minutes / 1440 * box.width, clientY:box.top + box.height / 2};
+  };
+  const fire = (type, minutes) => area().dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true,
+    cancelable:true, pointerId:1, pointerType:'mouse', isPrimary:true, button:0, buttons:type === 'pointerup' ? 0 : 1,
+    ...point(minutes)}));
+  fire('pointerdown', from);
+  for (let m = from; m <= to; m += 15) fire('pointermove', m);
+  fire('pointerup', to);
+  await settle();
+}
 async function showHistory(cards, scene, stage) {
   let bottom = 0;
   for (const [i, [, card]] of cards.entries()) {
@@ -482,6 +526,7 @@ async function showHistory(cards, scene, stage) {
       {left:`${box.left}px`, top:`${box.top}px`, width:`${scene.columns[i]}px`});
     await settle();
     if (action === 'month' || action === 'custom') root.querySelector(`[data-preset="${action}"]`).click();
+    if (scene.filter?.[i]) await dragFilter(root, scene.filter[i]);
     if (action === 'episode') {
       [...root.querySelectorAll('[data-episode]')].find(row => row.textContent.includes('10 tries')).click();
       const width = Math.min(360, scene.columns[i] - 32);
@@ -569,7 +614,7 @@ async function main() {
   // A tap on the day to open.
   scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());
   if (scene.history) await showHistory(cards, scene, stage);
-  const problems = scene.history ? checkHistory(cards, scene.history)
+  const problems = scene.history ? checkHistory(cards, scene.history, scene.filter)
     : scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }

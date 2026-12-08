@@ -1,6 +1,7 @@
 // The load shedding details window: one geyser's gas load shedding over a chosen range of days (today, 7 days, 30 days
-// or a custom range of up to 31), and the episode window over it. Works on the episodes of shedding-history.js; dates
-// are 'YYYY-MM-DD' calendar dates in the display zone, times are milliseconds since the epoch.
+// or a custom range of up to 31), its time-of-day filter, and the episode window over it. Works on the episodes of
+// shedding-history.js; dates are 'YYYY-MM-DD' calendar dates in the display zone, times are milliseconds since the
+// epoch, and a time-of-day filter is { from, to } in minutes after midnight.
 import { clockTime, displayZone } from './schedule.js';
 import { duration } from './load-shedding.js';
 import {
@@ -9,6 +10,7 @@ import {
   dayStart,
   episodesIn,
   historyRequest,
+  joinTimes,
   minutesIn,
   percent,
   shownMinutes,
@@ -25,8 +27,15 @@ export const MAX_DAYS = 31;
 export const EPISODES_SHOWN = 6;
 
 const PRESET_LABELS = { today: 'Today', week: '7 days', month: '30 days', custom: 'Custom' };
-// Up to this many days the chart shows a strip per day; beyond, a bar per day.
-const STRIP_DAYS = 7;
+// Up to this many days the chart shows a strip per day, and the time-of-day filter with it; beyond, a bar per day.
+export const STRIP_DAYS = 7;
+// The time-of-day filter snaps to this many minutes, and is at least this long.
+export const FILTER_STEP = 15;
+// A drag this close to an edge of the filter, in pixels, moves that edge.
+export const FILTER_EDGE = 10;
+const DAY_MINUTES = 24 * 60;
+// The filter an arrow key starts with: an hour from noon.
+const FILTER_START = { from: 12 * 60, to: 13 * 60 };
 // Round tops for the bar chart's scale, in hours.
 const SCALE_HOURS = [1, 2, 3, 4, 6, 8, 12, 24];
 // Axis labels: centres at least this far apart (in % of the chart); an end label hangs inwards from its end, so a label
@@ -87,6 +96,9 @@ export function rangeWindows(current, timeZone) {
 
 export const atToday = (current, now, timeZone) => current.to === isoDate(calendarDay(now, timeZone));
 
+// Whether a range's chart has a strip per day, and so the time-of-day filter.
+export const hasStrips = (current) => span(parseDate(current.from), parseDate(current.to)) <= STRIP_DAYS;
+
 export const detailsRequest = (entityIds, windows, now) =>
   historyRequest(entityIds, windows, Math.min(now, windows[0].end));
 
@@ -97,6 +109,149 @@ export function historyStart(series, requestStartMs) {
   const points = Array.isArray(series) ? series : series?.load_shedding || [];
   const first = points[0]?.t;
   return Number.isFinite(first) && first > requestStartMs + SECOND ? first : null;
+}
+
+// The time-of-day filter. It applies only while the chart shows strips; a filter shorter than FILTER_STEP (a drag just
+// begun, or a tap) is none.
+export const activeFilter = (filter) => (filter && filter.to - filter.from >= FILTER_STEP ? filter : null);
+
+const clamp = (value, lo, hi) => Math.min(Math.max(value, lo), hi);
+const snap = (minutes) => clamp(Math.round(minutes / FILTER_STEP) * FILTER_STEP, 0, DAY_MINUTES);
+// A filter moved to start at `from`, kept inside the day at the same length.
+const moved = (filter, from) => {
+  const length = filter.to - filter.from;
+  const start = clamp(from, 0, DAY_MINUTES - length);
+  return { from: start, to: start + length };
+};
+
+// The shown days on which an episode overlaps the filter, newest first as `windows`: each day's part of the axis, as
+// its strip draws it, so on a DST day too an episode drawn inside the filter is one it finds. An episode that crosses
+// midnight counts on each day it shows on; an ongoing one runs to now.
+export function filterDays(episode, filter, windows, now) {
+  const shown = shownSpan(episode, now);
+  const end = Math.max(shown.end, shown.start + MINUTE);
+  return windows.filter((day) => {
+    const length = day.end - day.start;
+    const from = day.start + (filter.from / DAY_MINUTES) * length;
+    const to = day.start + (filter.to / DAY_MINUTES) * length;
+    return shown.start < to && end > from;
+  });
+}
+
+// A time `minutes` after midnight as the user's clock shows it; both ends of the day are 12 AM.
+function dayTime(minutes, hass) {
+  const utc = { locale: { ...hass.locale, time_zone: 'server' }, config: { time_zone: 'UTC' } };
+  return clockTime(new Date(minutes * MINUTE), utc);
+}
+
+// '8:30 – 10:30 PM', or '11:30 AM – 1:00 PM'.
+export const filterLabel = (filter, hass) => joinTimes(dayTime(filter.from, hass), dayTime(filter.to, hass));
+
+// What the summary over the filtered episodes says: how many on how many days, the time without gas, and when they
+// started, as clock times of day.
+export function filterSummary(matches, { hass, now }) {
+  if (!matches.length) return { title: 'No episodes in this time', text: 'Drag a wider range, or clear the filter.' };
+  const lang = hass.locale?.language || 'en';
+  const number = new Intl.NumberFormat(lang);
+  const timeZone = displayZone(hass);
+  const days = new Set(matches.flatMap((m) => m.days.map((day) => day.start))).size;
+  const minutes = matches.reduce((sum, m) => sum + shownMinutes(m.episode, now), 0);
+  const starts = matches
+    .map((m) => ({ time: m.episode.start, minute: minuteOfDay(m.episode.start, timeZone) }))
+    .sort((a, b) => a.minute - b.minute);
+  const first = starts[0];
+  const last = starts[starts.length - 1];
+  const at = (time) => clockTime(new Date(time), hass);
+  const started =
+    first.minute === last.minute
+      ? `started at ${at(first.time)}`
+      : `started between ${at(first.time)} and ${at(last.time)}`;
+  return {
+    title: `${plural(number, matches.length, 'episode', 'episodes')} on ${plural(number, days, 'day', 'days')}`,
+    text: `${duration(minutes, lang)} without gas · ${started}`,
+  };
+}
+
+const minuteFormats = new Map();
+function minuteOfDay(time, timeZone) {
+  const key = timeZone || '';
+  let format = minuteFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+    minuteFormats.set(key, format);
+  }
+  const parts = Object.fromEntries(format.formatToParts(new Date(time)).map((p) => [p.type, p.value]));
+  return (Number(parts.hour) % 24) * 60 + Number(parts.minute);
+}
+
+// The filter after a key on the slider: undefined when the key does nothing (so it keeps its usual meaning, such as
+// Escape closing the window when there is no filter), null when it clears the filter. Without a filter an arrow starts
+// one an hour long at noon. Left and right move it 15 minutes (with Shift, the end edge), Page Up and Page Down an
+// hour, Home and End to either end of the day; Escape, Delete and Backspace clear it.
+export function filterKey(filter, key, shift = false) {
+  const arrow = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[key];
+  const current = activeFilter(filter);
+  if (!current) return arrow ? { ...FILTER_START } : undefined;
+  if (['Escape', 'Delete', 'Backspace'].includes(key)) return null;
+  if (arrow && shift) {
+    return { from: current.from, to: clamp(current.to + arrow * FILTER_STEP, current.from + FILTER_STEP, DAY_MINUTES) };
+  }
+  if (arrow) return moved(current, current.from + arrow * FILTER_STEP);
+  if (key === 'PageUp' || key === 'PageDown') return moved(current, current.from + (key === 'PageUp' ? 60 : -60));
+  if (key === 'Home') return moved(current, 0);
+  if (key === 'End') return moved(current, DAY_MINUTES);
+  return undefined;
+}
+
+// A drag on the strips, `x` pixels into a `width` wide axis. Near an edge of the filter it moves that edge (the other
+// stays put), inside the filter it moves the whole filter, and anywhere else it starts a new one there.
+export function filterDrag(filter, x, width) {
+  const minute = snap((x / width) * DAY_MINUTES);
+  const current = activeFilter(filter);
+  if (current) {
+    const left = (current.from / DAY_MINUTES) * width;
+    const right = (current.to / DAY_MINUTES) * width;
+    if (Math.abs(x - left) <= FILTER_EDGE) return { mode: 'edge', anchor: current.to, filter: current };
+    if (Math.abs(x - right) <= FILTER_EDGE) return { mode: 'edge', anchor: current.from, filter: current };
+    if (x > left && x < right) return { mode: 'move', offset: minute - current.from, filter: current };
+  }
+  return { mode: 'new', anchor: minute, filter: { from: minute, to: minute } };
+}
+
+// The filter as the drag reaches `x`: snapped to 15 minutes, and never past either end of the day.
+export function filterDragTo(drag, x, width) {
+  const minute = snap((x / width) * DAY_MINUTES);
+  if (drag.mode === 'move') return moved(drag.filter, minute - drag.offset);
+  return { from: Math.min(drag.anchor, minute), to: Math.max(drag.anchor, minute) };
+}
+
+// The filter a drag leaves: none when shorter than 15 minutes, so a tap outside the filter clears it.
+export const filterDragEnd = (filter) => activeFilter(filter);
+
+// The pill over the filter: two flex spacers around it, as wide as the axis before and after the filter's middle, that
+// shrink by the same amount (each one's shrink factor times its width is the axis width), so the pill is centred on the
+// middle; near either end the spacer there stops at nothing and the other gives way, so the pill stays over the axis.
+function pillSpacers(middle) {
+  const flex = (share) => `0 ${(1 / share).toFixed(3)} ${percent(share * 100)}`;
+  return { before: flex(middle), after: flex(1 - middle) };
+}
+
+// The chart's filter: where it is and what it says, or the hint when there is none.
+function filterView(filter, matches, { hass, now }) {
+  if (!filter) return { label: null, valueText: 'No time filter', from: null, to: null };
+  const label = filterLabel(filter, hass);
+  const middle = (filter.from + filter.to) / 2 / DAY_MINUTES;
+  return {
+    label,
+    valueText: `Showing episodes between ${label}`,
+    clearLabel: `Clear time filter ${label}`,
+    from: filter.from,
+    to: filter.to,
+    left: percent((filter.from / DAY_MINUTES) * 100),
+    width: percent(((filter.to - filter.from) / DAY_MINUTES) * 100),
+    pill: pillSpacers(middle),
+    summary: filterSummary(matches, { hass, now }),
+  };
 }
 
 function formats(hass, now) {
@@ -175,7 +330,16 @@ function barAxis(days, labelOf, historyIndex) {
   ];
 }
 
-export function detailsView({ episodes, range: current, windows, now, hass, historyStart: since = null }) {
+// `filter` is the time-of-day filter, or null; it applies only to strips.
+export function detailsView({
+  episodes,
+  range: current,
+  windows,
+  now,
+  hass,
+  historyStart: since = null,
+  filter = null,
+}) {
   const f = formats(hass, now);
   const { number } = f;
   const from = parseDate(current.from);
@@ -206,6 +370,8 @@ export function detailsView({ episodes, range: current, windows, now, hass, hist
     ongoing: false,
     tiles: [],
     chart: null,
+    // The time-of-day filter, while the chart shows strips (filterView); null with bars or nothing to show.
+    filter: null,
     episodes: [],
   };
 
@@ -247,8 +413,20 @@ export function detailsView({ episodes, range: current, windows, now, hass, hist
   ];
 
   const missing = (day) => since !== null && day.end <= since;
+  let listed = inRange;
   if (days <= STRIP_DAYS) {
-    const rows = stripRows({ episodes: inRange, days: windows, now, hass }).map((row, i) => {
+    // The filter fades the episodes outside it in the strips, and lists only those inside it.
+    const time = activeFilter(filter);
+    const matches = time
+      ? inRange
+          .map((episode) => ({ episode, days: filterDays(episode, time, windows, now) }))
+          .filter((m) => m.days.length)
+      : [];
+    const found = new Set(matches.map((m) => m.episode));
+    if (time) listed = matches.map((m) => m.episode);
+    view.filter = filterView(time, matches, { hass, now });
+    const dimmed = (e) => Boolean(time) && !found.has(e);
+    const rows = stripRows({ episodes: inRange, days: windows, now, hass, dimmed }).map((row, i) => {
       const day = windows[i];
       const tries = inRange
         .filter((e) => e.start >= day.start && e.start < day.end)
@@ -286,7 +464,7 @@ export function detailsView({ episodes, range: current, windows, now, hass, hist
     };
   }
 
-  view.episodes = [...inRange]
+  view.episodes = [...listed]
     .sort((a, b) => b.start - a.start)
     .map((e) => ({
       key: String(e.start),

@@ -9,7 +9,9 @@
 // The footer's History button opens the details window: a full-screen native <dialog> outside ha-card, with the
 // episode window as a second <dialog> over it. The window fetches its own range (7 days when it opens) when it opens and
 // when the range changes, refreshes every 15 minutes, adds the live states while the range includes today, and drops
-// its data when it closes.
+// its data when it closes. While the chart shows a strip per day, a drag across the strips (or the keyboard on them)
+// sets a time-of-day filter; it lives in the window's state, so it outlasts re-renders and range changes, until the
+// chart shows bars or the window closes.
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -31,6 +33,11 @@ import {
   detailsRequest,
   detailsView,
   episodeDetails,
+  filterDrag,
+  filterDragEnd,
+  filterDragTo,
+  filterKey,
+  hasStrips,
   historyStart,
   presetRange,
   rangeWindows,
@@ -100,9 +107,16 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._window.addEventListener('input', (e) => this._onDateInput(e));
     this._window.addEventListener('change', (e) => this._onDateInput(e));
     this._window.addEventListener('close', () => this._onWindowClose());
+    this._window.addEventListener('keydown', (e) => this._onFilterKey(e));
+    this._window.addEventListener('pointerdown', (e) => this._onDragStart(e));
+    this._window.addEventListener('pointermove', (e) => this._onDragMove(e));
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      this._window.addEventListener(type, (e) => this._onDragEnd(e));
+    }
     this._episodeWindow.addEventListener('click', (e) => this._onEpisodeClick(e));
     this._episodeWindow.addEventListener('close', () => this._onEpisodeClose());
     this._details = null;
+    this._drag = null;
     this._detailsToken = 0;
     this._onReady = () => this._fetch();
     this._connected = false;
@@ -316,7 +330,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const shedding = hass.states?.[this._ids?.load_shedding]?.state === 'on';
     const name = this._name();
     const zone = displayZone(hass);
-    this._renderWindow({ now, shedding, name, zone });
+    this._renderWindow({ now, name, zone });
     // Hass updates come many times a second; work the view out again only when something it shows can have changed.
     const signature = JSON.stringify([
       state,
@@ -366,11 +380,21 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   // The details window
 
   // Opens on the last 7 days. `range` is what it shows; `series` its history, null until the first reply; `draft` the
-  // custom panel's dates while it is open; `episode` the key of the episode whose window is open.
+  // custom panel's dates while it is open; `episode` the key of the episode whose window is open; `filter` the
+  // time-of-day filter ({ from, to } in minutes after midnight), or null.
   _openWindow() {
     if (!this._hass || !this._usable()) return;
     const range = presetRange('week', Date.now(), displayZone(this._hass));
-    this._details = { range, series: null, failed: false, version: 0, showAll: false, draft: null, episode: null };
+    this._details = {
+      range,
+      series: null,
+      failed: false,
+      version: 0,
+      showAll: false,
+      draft: null,
+      episode: null,
+      filter: null,
+    };
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
     this._windowSignature = null;
     this._fetchWindow();
@@ -378,12 +402,14 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!this._window.open) this._window.showModal();
   }
 
-  // Shows another range: a new fetch, with the loading state until its reply.
+  // Shows another range: a new fetch, with the loading state until its reply. The time-of-day filter stays while the
+  // chart shows strips, and goes with bars.
   _showRange(range) {
     const details = this._details;
     if (!details) return;
     const same = ['preset', 'from', 'to'].every((key) => range[key] === details.range[key]);
     details.draft = null;
+    if (!hasStrips(range)) this._endDrag(null);
     if (!same) {
       Object.assign(details, { range, series: null, failed: false, showAll: false });
       details.version++;
@@ -441,7 +467,6 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const hass = this._hass;
     const now = context?.now ?? Date.now();
     const zone = context?.zone ?? displayZone(hass);
-    const shedding = context?.shedding ?? hass.states?.[this._ids?.load_shedding]?.state === 'on';
     const name = context?.name ?? this._name();
     // A new day: a range that ended today moves on with it (a custom one keeps its dates), with a new fetch.
     if (details.live && !atToday(details.range, now, zone)) {
@@ -460,7 +485,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       details.showAll,
       details.draft !== null,
       details.episode,
-      shedding,
+      details.filter,
       name,
       hass.locale,
       zone,
@@ -477,8 +502,9 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       hass,
       historyStart: details.since ?? null,
       ids: this._historyIds,
+      filter: details.filter,
     });
-    this._write('_controls', '_controlsHtml', detailsControls({ name, shedding, view, draft: details.draft }));
+    this._write('_controls', '_controlsHtml', detailsControls({ name, view, draft: details.draft }));
     this._write('_content', '_contentHtml', detailsContent({ state, view, showAll: details.showAll }));
 
     if (details.episode === null) return;
@@ -495,9 +521,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     }
   }
 
-  // Writes one part of the window when its markup changed, keeping keyboard focus on the same control. When that
-  // control is gone or disabled, focus moves to its neighbour: the previous arrow for a disabled next one, the first
-  // newly shown episode for "Show all", and the Custom preset for the closed panel's buttons.
+  // Writes one part of the window when its markup changed, keeping keyboard focus on the same control (the time-of-day
+  // slider through a drag, too). When that control is gone or disabled, focus moves to its neighbour: the previous
+  // arrow for a disabled next one, the first newly shown episode for "Show all", the Custom preset for the closed
+  // panel's buttons, and the slider for the filter's chip.
   _write(element, cache, markup) {
     const text = String(markup);
     if (text === this[cache]) return;
@@ -509,7 +536,12 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!key) return;
     let target = region.querySelector(`[data-key="${key}"]`);
     if (!target || target.disabled) {
-      const next = { 'shift-next': 'shift-prev', 'custom-show': 'preset-custom', 'custom-cancel': 'preset-custom' };
+      const next = {
+        'shift-next': 'shift-prev',
+        'custom-show': 'preset-custom',
+        'custom-cancel': 'preset-custom',
+        'clear-filter': 'time-filter',
+      };
       target =
         key === 'show-all'
           ? region.querySelectorAll?.('[data-episode]')?.[EPISODES_SHOWN]
@@ -549,6 +581,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       details.showAll = true;
       return this._renderWindow();
     }
+    if (hit('[data-clear-filter]')) return this._setFilter(null);
     const row = hit('[data-episode]');
     if (row) this._openEpisode(row.dataset.episode);
   }
@@ -569,6 +602,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   _dropWindow() {
     this._details = null;
+    this._drag = null;
     this._detailsToken++;
     clearTimeout(this._detailsRefresh);
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
@@ -580,6 +614,66 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (this._episodeWindow.open) this._episodeWindow.close();
     if (this._window.open) this._window.close();
     else if (this._details) this._dropWindow();
+  }
+
+  // The time-of-day filter
+
+  // Shows the window with another filter (null for none), when it changed.
+  _setFilter(filter) {
+    const details = this._details;
+    if (!details || (filter?.from === details.filter?.from && filter?.to === details.filter?.to)) return;
+    details.filter = filter;
+    this._renderWindow();
+  }
+
+  // The keys of the slider over the strips (filterKey); a key it leaves alone keeps its usual meaning.
+  _onFilterKey(e) {
+    if (!this._details || !e.target?.closest?.('[data-time-filter]')) return;
+    const filter = filterKey(this._details.filter, e.key, e.shiftKey);
+    if (filter === undefined) return;
+    e.preventDefault();
+    this._endDrag(filter);
+  }
+
+  // A drag across the strips. Each change of the filter writes the content again, the slider with it, so the window
+  // itself (which stays) captures the pointer, and each move measures the slider as it is then. Focus goes to the
+  // slider, and the writes keep it there.
+  _onDragStart(e) {
+    const area = e.target?.closest?.('[data-time-filter]');
+    if (!area || !this._details || e.button > 0) return;
+    e.preventDefault();
+    area.focus?.({ preventScroll: true });
+    const box = area.getBoundingClientRect();
+    const drag = filterDrag(this._details.filter, e.clientX - box.left, box.width);
+    this._drag = { ...drag, pointer: e.pointerId };
+    try {
+      this._window.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer that is already gone: the drag ends with its pointerup, if any.
+    }
+    this._setFilter(drag.filter);
+  }
+
+  _onDragMove(e) {
+    const drag = this._drag;
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const area = this._content.querySelector('[data-time-filter]');
+    if (!area) return;
+    const box = area.getBoundingClientRect();
+    if (box.width > 0) this._setFilter(filterDragTo(drag, e.clientX - box.left, box.width));
+  }
+
+  // A drag ends on release (or when the pointer is lost); under 15 minutes it leaves no filter.
+  _onDragEnd(e) {
+    if (!this._drag || e.pointerId !== this._drag.pointer) return;
+    if (this._window.hasPointerCapture?.(e.pointerId)) this._window.releasePointerCapture(e.pointerId);
+    this._endDrag(filterDragEnd(this._details?.filter));
+  }
+
+  // Ends any drag, and shows `filter`.
+  _endDrag(filter) {
+    this._drag = null;
+    this._setFilter(filter);
   }
 
   // The episode window

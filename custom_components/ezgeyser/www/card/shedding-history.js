@@ -190,14 +190,18 @@ export const OUTCOME_LABELS = { lit: 'Lit', stopped: 'Stopped trying', ongoing: 
 
 export const percent = (value) => `${value.toFixed(2)}%`;
 
-// Clock times for both ends; a shared AM/PM (or other trailing word) is said once, at the end.
-export function timeRange(episode, hass) {
-  const from = clockTime(new Date(episode.start), hass);
-  if (episode.outcome === 'ongoing') return `${from} – now`;
-  const to = clockTime(new Date(episode.end), hass);
+// Two clock times as a range; a shared AM/PM (or other trailing word) is said once, at the end.
+export function joinTimes(from, to) {
   const a = from.match(/^(.*\d)(\D+)$/);
   const b = to.match(/^(.*\d)(\D+)$/);
   return `${a && b && a[2] === b[2] ? a[1] : from} – ${to}`;
+}
+
+// Clock times for both ends of an episode.
+export function timeRange(episode, hass) {
+  const from = clockTime(new Date(episode.start), hass);
+  if (episode.outcome === 'ongoing') return `${from} – now`;
+  return joinTimes(from, clockTime(new Date(episode.end), hass));
 }
 
 export function summary(episode, lang) {
@@ -258,8 +262,9 @@ export function dayLabel(day, now, lang, timeZone) {
   )}`;
 }
 
-// One strip per day, newest first (as `days`), for the episodes already inside the days.
-export function stripRows({ episodes, days, now, hass }) {
+// One strip per day, newest first (as `days`), for the episodes already inside the days. `dimmed(episode)`, when given,
+// says which episodes the strips fade (the details window's time-of-day filter).
+export function stripRows({ episodes, days, now, hass, dimmed = () => false }) {
   const lang = hass.locale?.language || 'en';
   const timeZone = displayZone(hass);
   const oldest = days[days.length - 1];
@@ -273,11 +278,16 @@ export function stripRows({ episodes, days, now, hass }) {
     const bands = here.map((e) => {
       const left = at(Math.max(e.start, day.start));
       const width = Math.max(at(Math.min(e.end, day.end)) - left, (MIN_BAND / length) * 100);
-      return { left: percent(left), width: percent(Math.min(width, 100 - left)), ongoing: e.outcome === 'ongoing' };
+      const band = {
+        left: percent(left),
+        width: percent(Math.min(width, 100 - left)),
+        ongoing: e.outcome === 'ongoing',
+      };
+      return dimmed(e) ? { ...band, dim: true } : band;
     });
     const dots = here
       .filter((e) => e.outcome === 'lit' && e.end >= day.start && e.end < day.end)
-      .map((e) => ({ left: percent(at(e.end)) }));
+      .map((e) => (dimmed(e) ? { left: percent(at(e.end)), dim: true } : { left: percent(at(e.end)) }));
     const nowAt = at(now);
 
     const listed = episodes

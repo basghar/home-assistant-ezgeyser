@@ -1,6 +1,6 @@
 // The gas load shedding card's markup. `model` comes from the card (shedding-card.js): the header, then either a
 // message (loading, history unavailable, missing entities) or the day rows from overviewView() and the footer with the
-// History button, which opens the details window (shedding-details.js). The details reuse the strip, badge and icons.
+// History button, which opens the details window (shedding-details.js). The details reuse the strip and the icons.
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 
@@ -40,10 +40,11 @@ export const strip = (row) => html`
       ${row.now && html`<span class="future" style="width: ${row.now.futureWidth}"></span>`}
       ${row.bands.map(
         (band) => html`
-          <span class="band${band.ongoing ? ' ongoing' : ''}" style="left: ${band.left}; width: ${band.width}"></span>`,
+          <span class="band${band.ongoing ? ' ongoing' : ''}${band.dim ? ' dim' : ''}"
+                style="left: ${band.left}; width: ${band.width}"></span>`,
       )}
     </span>
-    ${row.dots.map((dot) => html`<span class="dot" style="left: ${dot.left}"></span>`)}
+    ${row.dots.map((dot) => html`<span class="dot${dot.dim ? ' dim' : ''}" style="left: ${dot.left}"></span>`)}
     ${row.now && html`<span class="now" style="left: ${row.now.left}"></span>`}
   </span>`;
 
