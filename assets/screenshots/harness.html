@@ -9,6 +9,20 @@
   body.light{background:#fafafa}body.dark{background:#111111}
   #stage{display:inline-grid;gap:16px;padding:24px;align-items:start}
 </style>
+<script>
+  // The load shedding card scenes run on a clock pinned to 10:13 today, local time, so Today always shows the design's
+  // day: Date.now() and new Date() without arguments are shifted by a fixed offset, before any module loads. The other
+  // scenes keep the real clock.
+  if (/^(load-shedding-card|shedding-card-)/.test(new URLSearchParams(location.search).get('s'))) {
+    const RealDate = Date, pinned = new RealDate();
+    pinned.setHours(10, 13, 0, 0);
+    const offset = pinned.getTime() - RealDate.now();
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [RealDate.now() + offset])); }
+      static now() { return RealDate.now() + offset; }
+    };
+  }
+</script>
 <script type="module" src="../../custom_components/ezgeyser/www/ezgeyser-card.js"></script>
 </head>
 <body>
@@ -34,6 +48,12 @@ import { details, sheddingDetails } from '../../custom_components/ezgeyser/www/c
 // backup in a power cut (like A, the card can't see mains), D both together, G a wait that just started, H with other
 // issues, I a timer running in vacation on the backup, J unreachable, and E the seconds of a retry, which the card shows
 // only after it saw the wait end, with demand.
+//
+// The load shedding card reads a made-up history (shedHistory), also local and relative to now: load shedding only
+// with heat demand on gas, each wait 10 minutes with its failed ignition (so tries ≈ minutes / 10) and the next a few
+// seconds after a failed retry, episodes that never overlap, a flame right after the last wait of a lit one, a
+// failed-ignition total that only rises, and today's ongoing episode reaching up to now and no further, the only time
+// the Load shedding badge shows. Its scenes run at 10:13 today (see the clock script above).
 function at(days, hours, minutes = 0) {
   const date = new Date();
   date.setDate(date.getDate() + days); date.setHours(hours, minutes, 0, 0);
@@ -48,6 +68,60 @@ const event = (target, more = {}) => ({target_temperature:target, heating_off:ta
   source:'gas', source_code:1, switch_over:false, repeat_days:EVERY_DAY, ...more});
 // The mockup draws one element bar; a geyser with two elements is the card's default.
 const ONE_ELEMENT = {element_count:1};
+// The load shedding card's history, by card key: each entity's states as [{s, t}], t in whole-second milliseconds.
+// `failed` is the failed-ignition total four days ago.
+const MINUTE = 60000, WAIT = 10 * MINUTE, RETRY = 4000;
+const localTime = (days, hours, minutes = 0) => Date.parse(at(days, hours, minutes));
+function shedHistory(failed, build) {
+  const start = localTime(-4, 0);
+  const series = {load_shedding:[{s:'off', t:start}], failed_ignitions:[{s:String(failed), t:start}],
+    burner_left:[{s:'off', t:start}], burner_right:[{s:'off', t:start}]};
+  const add = (key, s, t) => series[key].push({s, t:Math.round(t / 1000) * 1000});
+  // Ordinary heating: both burner sides lit for `minutes`.
+  const heat = (from, minutes) => {
+    for (const side of ['burner_left', 'burner_right']) {
+      add(side, 'on', from); add(side, 'off', from + minutes * MINUTE);
+    }
+  };
+  // `waits` 10-minute waits from `from`, each after a failed ignition, ending as `outcome`: 'lit' (the retry after the
+  // last wait lights, and the burner heats for 25 minutes), 'ongoing' (the last wait still runs) or the time heating
+  // was turned off (the geyser stops trying, ending the last wait early).
+  const episode = (from, waits, outcome) => {
+    for (let i = 0, t = from; i < waits; i++, t += WAIT + RETRY) {
+      add('failed_ignitions', String(++failed), t + 1000); add('load_shedding', 'on', t);
+      const last = i === waits - 1;
+      if (!last || outcome === 'lit') add('load_shedding', 'off', t + WAIT);
+      if (last && typeof outcome === 'number') add('load_shedding', 'off', outcome);
+      if (last && outcome === 'lit') heat(t + WAIT + 3000, 25);
+    }
+  };
+  build({heat, episode});
+  return series;
+}
+// The design's days, for its scenes' clock (10:13): today a lit episode at 6:48 AM and one ongoing since 9:45 AM, three
+// waits so far (the design's 9:41 AM would be four by 10:13), yesterday a lit one at 2:20 PM and one that stopped trying
+// when heating was turned off at 11:12 PM, the day before none.
+const MASTER_HISTORY = shedHistory(128, ({heat, episode}) => {
+  heat(localTime(-2, 6), 35); heat(localTime(-2, 18, 30), 30); heat(localTime(-1, 6), 35);
+  episode(localTime(-1, 14, 20), 3, 'lit');
+  episode(localTime(-1, 22, 5), 7, localTime(-1, 23, 12));
+  episode(localTime(0, 6, 48), 1, 'lit');
+  episode(localTime(0, 9, 45), 3, 'ongoing');
+});
+// No load shedding in the last 3 days; ordinary heating only.
+const QUIET_HISTORY = shedHistory(87, ({heat}) => {
+  heat(localTime(-3, 6), 40); heat(localTime(-2, 6), 40); heat(localTime(-1, 6), 40);
+});
+const latest = (history, key) => history[key][history[key].length - 1];
+// The load-shedding readings now, from the end of the history, with the waiting total a geyser might have.
+const shedNow = history => ({load_shedding:latest(history, 'load_shedding').s,
+  failed_ignitions:latest(history, 'failed_ignitions').s, burner_left:latest(history, 'burner_left').s,
+  burner_right:latest(history, 'burner_right').s, shedding_time:'1460',
+  gas_retry:latest(history, 'load_shedding').s === 'on'
+    ? new Date(latest(history, 'load_shedding').t + WAIT).toISOString() : 'unknown'});
+// Ground Flr - Master bath waits for gas with demand (bottom more than 5 °C under target) on gas only.
+const MASTER = {name:'Ground Flr - Master bath', values:{top:'41.2', bottom:'36.4', target:'50',
+  next_event:at(1, 6), ...shedNow(MASTER_HISTORY)}, event:event(50), history:MASTER_HISTORY};
 const GEYSERS = {
   upstairs: {name:'Upstairs', values:{top:'39.5', bottom:'35.1', target:'0', next_event:at(0, 21, 30)},
     event:event(55, {heating_mode:'gas_backup', switch_over:true}), config:ONE_ELEMENT},
@@ -111,6 +185,15 @@ const GEYSERS = {
   lsE2: {name:'Laundry', values:{top:'43.1', bottom:'38.4', target:'50', source:'hybrid', source_code:3,
     element_1:'on', next_event:at(1, 6), ...SHED(.6)}, event:event(50, {heating_mode:'hybrid', source:'hybrid', source_code:3}),
     retrying:true},
+  // The load shedding card (see above): the design's geyser, its history still loading or unavailable, a geyser with
+  // none in the last 3 days, and one on an integration older than 0.7.0, without the load-shedding entities.
+  shedMaster: MASTER,
+  shedLoading: {...MASTER, history:'loading'},
+  shedError: {...MASTER, history:'error'},
+  shedQuiet: {name:'Kitchen', values:{top:'55.6', bottom:'53.9', target:'55', next_event:at(1, 6),
+    ...shedNow(QUIET_HISTORY)}, event:event(55), history:QUIET_HISTORY},
+  shedOld: {name:'Garage', values:{top:'36.4', bottom:'33.0', target:'0', next_event:at(1, 6, 30)}, event:event(45),
+    missing:['load_shedding','gas_retry','failed_ignitions','shedding_time']},
   stress: {name:'Ground Floor Master Bathroom', values:{top:'88.8', bottom:'47.2', target:'72.5', source:'hybrid', source_code:3,
     boost:'on', vacation:'on', wifi:'excellent', cloud:'off', clock:'on', next_event:at(7, 12, 30)}, event:event(72.5)},
 };
@@ -146,6 +229,22 @@ const SCENES = {
   'shedding-retrying': {dark:false, columns:[345,345], cards:['lsE','lsE2'], shedSheets:true},
   'shedding-sheets': {dark:false, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
   'shedding-sheets-dark': {dark:true, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
+  // The load shedding card, as the design: nothing open and today open, then yesterday open in dark. `open` is the day
+  // each card opens, 0 for today.
+  'load-shedding-card': {dark:false, columns:[345,345], cards:['shedMaster','shedMaster'], shedding:true,
+    open:[null,0]},
+  'load-shedding-card-dark': {dark:true, columns:[345], cards:['shedMaster'], shedding:true, open:[1]},
+  // At 300 px, about the narrowest the grid allows (a whole section, on a narrow phone): closed, today open and
+  // yesterday open. Loading, history unavailable, missing entities, and a geyser with no load shedding with today open,
+  // at 345 and 300 px. Not in the README.
+  'shedding-card-narrow': {dark:false, columns:[300,300,300], cards:Array(3).fill('shedMaster'), shedding:true,
+    open:[null,0,1]},
+  'shedding-card-narrow-dark': {dark:true, columns:[300,300,300], cards:Array(3).fill('shedMaster'), shedding:true,
+    open:[null,0,1]},
+  'shedding-card-states': {dark:false, columns:[345,300], cards:['shedLoading','shedError','shedOld','shedQuiet']
+    .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
+  'shedding-card-states-dark': {dark:true, columns:[345,300], cards:['shedLoading','shedError','shedOld','shedQuiet']
+    .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -193,10 +292,71 @@ function states(id, values, override, attributes = GEYSERS[id].event, changed = 
   ]));
 }
 // hass.entities: each geyser's entities, by entity ID.
-const entities = Object.fromEntries(Object.keys(GEYSERS).flatMap(id => Object.entries(FIELDS).map(([key,translationKey]) => {
-  const entityId = `${isSensor(key) ? 'sensor' : 'binary_sensor'}.${id}_${translationKey}`;
-  return [entityId, {entity_id:entityId, platform:'ezgeyser', device_id:`device-${id}`, translation_key:translationKey}];
-})));
+const entities = Object.fromEntries(Object.keys(GEYSERS).flatMap(id => Object.entries(FIELDS)
+  .filter(([key]) => !GEYSERS[id].missing?.includes(key)).map(([key,translationKey]) => {
+    const entityId = `${isSensor(key) ? 'sensor' : 'binary_sensor'}.${id}_${translationKey}`;
+    return [entityId, {entity_id:entityId, platform:'ezgeyser', device_id:`device-${id}`,
+      translation_key:translationKey}];
+  })));
+
+// hass.callWS for the load shedding card's history request: HA's compressed states ({[entity_id]: [{s, lu}]}, seconds)
+// from start_time to end_time, starting with the state at start_time. Never answers while loading; fails when
+// unavailable.
+function callWS(message) {
+  const ids = message.entity_ids || [];
+  const id = Object.keys(GEYSERS).find(id => ids.some(entityId => entities[entityId]?.device_id === `device-${id}`));
+  const history = GEYSERS[id]?.history;
+  if (message.type !== 'history/history_during_period' || !history || history === 'error') {
+    return Promise.reject({code:'unknown_error', message:'History unavailable'});
+  }
+  if (history === 'loading') return new Promise(() => {});
+  const from = Date.parse(message.start_time), to = Date.parse(message.end_time);
+  return Promise.resolve(Object.fromEntries(ids.map(entityId => {
+    const key = Object.keys(FIELDS).find(key => FIELDS[key] === entities[entityId].translation_key);
+    const points = [...history[key]].sort((a, b) => a.t - b.t);
+    const before = points.filter(p => p.t <= from).pop();
+    return [entityId, [...(before ? [{s:before.s, lu:from / 1000}] : []),
+      ...points.filter(p => p.t > from && p.t <= to).map(p => ({s:p.s, lu:p.t / 1000}))]];
+  })));
+}
+
+// What every load shedding card scene must hold: the state the scene means (the day rows, with the right day open, or a
+// message), nothing outside the card's border, the title, day names, times, durations, outcomes, badge and total in
+// full, and the hour labels apart from each other and lined up with the strips.
+function checkShedding(cards, open) {
+  const problems = [];
+  cards.forEach(([id, card], i) => {
+    const root = card.shadowRoot, haCard = root.querySelector('ha-card'), box = haCard.getBoundingClientRect();
+    const width = Math.round(box.width), at = `${id} at ${width}px`;
+    const rows = root.querySelectorAll('.day'), shown = [...root.querySelectorAll('.episodes:not([hidden])')];
+    if (typeof GEYSERS[id].history === 'object') {
+      if (rows.length !== 3) problems.push(`${at}: ${rows.length} day rows`);
+      const wrong = open[i] == null ? shown.length : shown[0]?.parentElement !== rows[open[i]];
+      if (wrong) problems.push(`${at}: wrong day open`);
+    } else if (!root.querySelector('.message')) problems.push(`${at}: no message`);
+    const left = box.left + haCard.clientLeft, right = left + haCard.clientWidth;
+    for (const element of haCard.querySelectorAll('*')) {
+      const r = element.getBoundingClientRect();
+      if ((r.width || r.height) && (r.left < left - .5 || r.right > right + .5)) {
+        problems.push(`${at}: ${element.className.baseVal ?? element.className} leaves the card`);
+      }
+    }
+    const full = ['.title', '.day-label', '.range', '.summary', '.duration', '.outcome', '.badge', '.total'];
+    for (const element of haCard.querySelectorAll(full.join(','))) {
+      const clipped = element.getClientRects().length && element.scrollWidth > element.clientWidth + .5;
+      if (clipped) problems.push(`${at}: ${element.className} is clipped`);
+    }
+    const labels = [...root.querySelectorAll('.axis-labels span')].filter(s => s.getClientRects().length)
+      .map(s => s.getBoundingClientRect());
+    labels.slice(1).forEach((r, j) => r.left < labels[j].right + 4 && problems.push(`${at}: hour labels overlap`));
+    const axis = root.querySelector('.axis-labels')?.getBoundingClientRect();
+    const strip = root.querySelector('.strip')?.getBoundingClientRect();
+    if (axis && strip && (Math.abs(axis.left - strip.left) > .5 || Math.abs(axis.right - strip.right) > .5)) {
+      problems.push(`${at}: hour axis not under the strips`);
+    }
+  });
+  return problems;
+}
 
 // What every scene must hold: no footer item outside the footer or over another, Unknown and the state word in full or
 // not at all, the footer's lines centred between the divider and the card's edge, cards of the same width at the same
@@ -243,13 +403,18 @@ async function main() {
   document.body.className = scene.dark ? 'dark' : 'light';
   const stage = document.getElementById('stage');
   stage.style.gridTemplateColumns = scene.widths ? 'max-content' : scene.columns.map(w => `${w}px`).join(' ');
-  const live = Object.assign({}, ...Object.keys(GEYSERS).map(id => states(id, GEYSERS[id].values)));
+  // A missing entity has no state either.
+  const all = Object.assign({}, ...Object.keys(GEYSERS).map(id => states(id, GEYSERS[id].values)));
+  const live = Object.fromEntries(Object.entries(all).filter(([entityId]) => entityId in entities));
   const devices = Object.fromEntries(Object.keys(GEYSERS).map((id,i) => [`device-${id}`, {name:GEYSERS[id].name,configuration_url:`http://192.168.1.${50+i}/`}]));
-  const hass = {states:live, devices, locale:{language:'en'}, config:{unit_system:{temperature:'°C'}}, themes:{darkMode:scene.dark}, entities};
+  const hass = {states:live, devices, locale:{language:'en'}, config:{unit_system:{temperature:'°C'}},
+    themes:{darkMode:scene.dark}, entities, callWS};
   const cards = scene.cards.map((id, i) => {
-    const card = document.createElement('ezgeyser-card');
+    const card = document.createElement(scene.shedding ? 'ezgeyser-load-shedding-card' : 'ezgeyser-card');
     if (scene.widths) card.style.width = `${scene.widths[i]}px`;
-    card.setConfig({device_id:`device-${id}`, name:GEYSERS[id].name, ...GEYSERS[id].config});
+    // The load shedding card shows the device's name.
+    card.setConfig(scene.shedding ? {device_id:`device-${id}`}
+      : {device_id:`device-${id}`, name:GEYSERS[id].name, ...GEYSERS[id].config});
     stage.append(card);
     card.hass = hass;
     return [id, card];
@@ -294,7 +459,9 @@ async function main() {
     stage.style.minWidth = '632px'; stage.style.minHeight = '452px';
     cards[0][1]._openDetails(scene.details === true ? 'schedule' : scene.details);
   }
-  const problems = checkLayout(cards, scene.word);
+  // A tap on the day to open.
+  scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());
+  const problems = scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }
 main();

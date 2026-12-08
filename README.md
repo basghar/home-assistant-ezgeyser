@@ -15,7 +15,7 @@ status. It only reads: it never changes anything on the geyser, and it never tal
   <img alt="Four ezGeyser overview cards on a Home Assistant dashboard: idle with all OK, heating on gas, idle in vacation mode with no schedule, and heating on electric with a top sensor fault, weak Wi-Fi and the cloud offline. Each shows its target, or Target not set, and its next scheduled event on the right, and Heating or Idle in the footer" src="assets/screenshots/dashboard-light.png" width="744">
 </picture>
 
-<sub>The bundled dashboard card, with simulated readings. More in [Screenshots](#screenshots).</sub>
+<sub>The bundled overview card, with simulated readings. More in [Screenshots](#screenshots).</sub>
 
 ## Install
 
@@ -147,9 +147,9 @@ To regenerate them, run `assets/screenshots/capture.sh` (needs Google Chrome).
 
 ## Geyser overview card
 
-The integration includes the **ezGeyser overview** dashboard card
-([`www/`](custom_components/ezgeyser/www/)) and registers it on its own: there are no files to copy and no resources
-to add. It has no dependencies and makes no network requests of its own.
+The integration includes the **ezGeyser overview** dashboard card ([`www/`](custom_components/ezgeyser/www/)) and the
+[**ezGeyser load shedding**](#gas-load-shedding-card) card, and registers them on its own: there are no files to copy
+and no resources to add. They have no dependencies and talk only to Home Assistant.
 
 ### Add the card to a dashboard
 
@@ -234,6 +234,42 @@ example is in [`dashboards/geyser.yaml`](dashboards/geyser.yaml).
   are in YAML, remove the old entry yourself, or the card loads twice. The integration never edits your YAML.
 - **Cards using `entity:` or `entities:` (before 0.5.0):** they still work in YAML, but an `entity:` card breaks if
   you rename that entity. Replace those keys with `device_id:` to use the visual editor.
+
+## Gas load shedding card
+
+The **ezGeyser load shedding** card shows one geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
+
+![Two load shedding cards for a geyser waiting for gas, with the Load shedding badge: each day is a strip with amber bands for time without gas and a green dot where the flame lit; on the right, today is open: an episode still going since 9:45 AM, 3 tries so far, and one from 6:48 to 6:58 AM that lit after 2 tries](assets/screenshots/load-shedding-card.png)
+
+1. Open your dashboard, select **Edit > Add card**, and search for **ezGeyser load shedding**.
+2. Pick your geyser under **Geyser**; the list shows only ezGeyser devices. You can change it later in the card
+   editor.
+3. Save. Add one card per geyser. In a Sections view it takes a whole section's width.
+
+```yaml
+type: custom:ezgeyser-load-shedding-card
+device_id: YOUR_HOME_ASSISTANT_DEVICE_ID
+name: Ground Floor Bathroom
+theme: dark
+```
+
+`device_id` is required, as for the [overview card](#yaml-configuration). `name` (the geyser's name under the title)
+and `theme` (`auto`, `light` or `dark`) are optional.
+
+![Load shedding card, dark theme, with yesterday open: an episode from 10:05 to 11:12 PM that stopped trying after 7 failed tries, and one from 2:20 to 2:50 PM that lit after 4 tries](assets/screenshots/load-shedding-card-dark.png)
+
+- **Strips:** one per day, today first, from midnight to midnight. Amber bands are time without gas, a green dot is
+  where the flame lit, and a striped band is an episode still going. Today's strip has a now marker, with the rest of
+  the day hatched. The **Load shedding** badge shows while the geyser is waiting.
+- **Tap a day** to list its episodes, newest first, under the day each started: the times, how long it lasted, the
+  tries, and how it ended: **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating
+  was turned off), or **Ongoing**. Tap it again to close it.
+- **Footer:** the total time without gas over the 3 days.
+
+An episode is one unbroken stretch of 10-minute waits, from the first failed ignition until the flame lights, the
+geyser stops trying, or now. Its tries are the failed ignitions plus the one that lit. The card reads Home Assistant's
+recorded history (the recorder keeps 10 days by default), so it misses anything not recorded, and it adds no entities.
+It needs the load-shedding entities of 0.7.0 or later, enabled, and says so when they are missing.
 
 ## How it reads the geyser
 
@@ -352,7 +388,7 @@ The card is plain ES modules, with no build step: [`ezgeyser-card.js`](custom_co
 is the element, and its opening comment maps the modules in `card/`. Its tests and format check need Node.js 22:
 
 ```sh
-node --test tests/frontend.test.mjs && npx prettier@3.6.2 --check custom_components/ezgeyser/www tests/frontend.test.mjs
+node --test tests/*.test.mjs && npx prettier@3.6.2 --check custom_components/ezgeyser/www 'tests/*.mjs'
 ```
 
 The **Validate** workflow runs the same checks on every push, plus Home Assistant's `hassfest` and the HACS validation.

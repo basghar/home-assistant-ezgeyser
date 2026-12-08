@@ -69,7 +69,7 @@ export function nextChange(memory, retrying, now) {
 
 const minutesWords = (n) => `${n} minute${n === 1 ? '' : 's'}`;
 
-function duration(minutes, lang) {
+export function duration(minutes, lang) {
   const total = Math.max(0, Math.round(minutes));
   const hours = Math.floor(total / 60);
   const format = new Intl.NumberFormat(lang);

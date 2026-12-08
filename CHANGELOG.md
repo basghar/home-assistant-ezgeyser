@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0 (2026-12-09)
+
+- New **ezGeyser load shedding** card (`custom:ezgeyser-load-shedding-card`): one geyser's gas load shedding over the
+  last 3 days, from Home Assistant's history of its load-shedding, failed-ignition and flame entities. Each day is a
+  24-hour strip, with amber bands for time without gas, a green dot where the flame lit, a striped band while it is
+  still going, and a now marker. Tap a day to list its episodes: when each started and ended, how long it lasted,
+  the tries, and whether it lit, stopped trying or is still going. The footer gives the total time without gas. Pick
+  the geyser under **Edit > Add card**, and change it later in the card editor. In a sections view it takes a whole
+  section's width. It adds no entities and no history, and needs the load-shedding entities of 0.7.0 or later.
+
 ## 0.7.0 (2026-12-05)
 
 - Card: gas load shedding, as designed with the Android app. The badge says **Load shedding** with a struck-through

@@ -11,6 +11,10 @@
 //   styles.js         the CSS, one section per row
 //   layout-fit.js     the adaptive steps for narrow cards, from measured widths
 //   entities.js, config.js, schedule.js, status.js, states.js, tank-colors.js, device-page.js, icons.js
+//   shedding-card.js  the second card, gas load shedding over the last 3 days (custom:ezgeyser-load-shedding-card),
+//                     with shedding-history.js, shedding-styles.js and templates/shedding-overview.js; imported here
+//                     so the one dashboard resource loads it
+import './card/shedding-card.js';
 import { configForm, stubConfig, validateConfig } from './card/config.js';
 import { FIELDS, deviceEntities } from './card/entities.js';
 import { html, raw } from './card/html.js';

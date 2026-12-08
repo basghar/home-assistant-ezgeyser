@@ -33,7 +33,7 @@ const SOURCES = { gas: 'Gas', electric: 'Electric', hybrid: 'Both together' };
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 // The zone the user's profile shows times in: the browser's (default) or the server's.
-function displayZone(hass) {
+export function displayZone(hass) {
   return hass.locale?.time_zone === 'server' ? hass.config?.time_zone || undefined : undefined;
 }
 
