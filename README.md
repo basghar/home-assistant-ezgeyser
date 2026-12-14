@@ -173,8 +173,8 @@ One geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>Today open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card for a geyser waiting for gas, with the Load shedding badge: each day is a strip with amber bands for time without gas and a green dot where the flame lit; today is open: an episode still going since 9:45 AM, 3 tries so far, and one from 6:48 to 6:58 AM that lit after 2 tries"></td>
-    <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card-dark.png" width="393" alt="Load shedding card, dark theme, with yesterday open: an episode from 10:05 to 11:12 PM that stopped trying after 7 failed tries, and one from 2:20 to 2:50 PM that lit after 4 tries"></td>
+    <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card with the Load shedding badge: a strip per day for 3 days, with the schedule tinted, waiting for gas with a line per failed try, gas on the top half and electric on the bottom, and a timer late on Saturday. Today waited 50 min; Sunday, open, waited 40 min in two episodes, 5:00 to 5:20 AM and 6:00 to 6:20 PM, each 3 tries, lit; Saturday waited 3 h 10 m. Footer: 4 h 40 m without gas over 3 days"></td>
+    <td width="50%" align="center"><b>Today open</b><br><img src="assets/screenshots/load-shedding-card-dark.png" width="393" alt="The same card in the dark theme with today open: an episode going since 1:40 PM, 3 tries so far, all failed, and one from 5:00 to 5:20 AM that lit after 3 tries"></td>
   </tr>
 </table>
 
@@ -182,9 +182,10 @@ To add it, search for **ezGeyser load shedding** under **Edit > Add card**, pick
 list shows only ezGeyser devices), and save. You can change the geyser later in the card editor. In a Sections view
 it takes a whole section's width.
 
-- **Strips:** one per day, today first, from midnight to midnight. Amber bands are time without gas, a green dot is
-  where the flame lit, and a striped band is an episode still going. Today's strip marks now. The **Load shedding**
-  badge shows while the geyser is waiting.
+- **Strips:** one per day, today first, from midnight to midnight. A tint marks the schedule and the timer. The top
+  half shows the time waiting for gas, with a line per failed try, and the time on gas; the bottom half the time on
+  electric. Today greys out the hours still to come and marks now. Above each strip, how long the geyser waited. The
+  **Load shedding** badge shows while the geyser is waiting.
 - **Tap a day** to list its episodes, newest first: the times, how long each lasted, the tries, and how it ended:
   **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating was turned off), or
   **Ongoing**. Tap it again to close it.
@@ -194,37 +195,38 @@ it takes a whole section's width.
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>7 days</b><br><img src="assets/screenshots/load-shedding-history.png" width="393" alt="Load shedding history, 7 days: tiles for 7 episodes (1 ongoing), 32 tries, 4 h 25 min without gas and a longest episode of 1 h 30 min; a strip per day with its tries; then the episodes, newest first"></td>
+    <td width="50%" align="center"><b>7 days</b><br><img src="assets/screenshots/load-shedding-history.png" width="393" alt="Load shedding history, 7 days: tiles for 12 episodes (1 ongoing), 63 tries, 9 h without gas and a longest episode of 3 h; waited for gas on 7 of 7 days, 1 h 17 m on average; a strip per day with its waiting, gas and electric time; the zoom bar on the whole day; then the first 9 episodes, newest first, and Show all 12 episodes"></td>
     <td width="50%" align="center"><b>Dark</b><br><img src="assets/screenshots/load-shedding-history-dark.png" width="393" alt="The same load shedding history in the dark theme"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: the presets and the range arrows on one row, the four tiles in a row, the day strips beside the episode list"></td>
+    <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: the presets and the range arrows on one row, the four tiles in a row, and the episodes in three columns"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>Filtered by time of day</b><br><img src="assets/screenshots/load-shedding-history-filter.png" width="800" alt="Load shedding history on a wide screen, dark theme, filtered to 8:30 – 10:30 PM: the window drawn across the day strips, the episodes outside it faded, and the list showing the 2 episodes inside it under a summary"></td>
+    <td colspan="2" align="center"><b>Zoomed to a schedule window</b><br><img src="assets/screenshots/load-shedding-history-zoom.png" width="800" alt="Load shedding history on a wide screen, dark theme, with Show set to the 6 to 9 PM schedule: the strips cover 6 to 9 PM, waited on 4 of 7 days in this window, 1 h 40 m on average; Saturday and Wednesday waited 3 h with 2 h 5 m on electric; the zoom bar marks 6 to 9 PM, and the list shows the 4 episodes in it"></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 11:02 AM, first try failed; ended 12:32 PM, lit; lasted 1 h 30 min; 10 tries, 9 failed, each with its time; History and Close buttons"></td>
-    <td width="50%" align="center"><b>Filtered, phone</b><br><img src="assets/screenshots/load-shedding-history-filter-light.png" width="393" alt="The same filter at a phone's width: the 8:30 – 10:30 PM pill over the strips, and the chip that clears it above the summary and the 2 episodes"></td>
+    <td width="50%" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 6:00 PM, first try failed; ended 9:00 PM, stopped trying; during the 6 to 9 PM schedule; lasted 3 h; electric took over 6:30 to 8:35 PM, 2 h 5 m; 18 tries, all failed, each with its time; it stopped when the schedule ended"></td>
+    <td width="50%" align="center"><b>Zoom bar, phone</b><br><img src="assets/screenshots/load-shedding-history-zoom-light.png" width="393" alt="Load shedding history at a phone's width, zoomed by dragging the zoom bar to 5 to 7 AM: Show says Custom 5 to 7 AM, waited on 5 of 7 days in this window, 18 min on average, and the list shows the 5 morning episodes"></td>
   </tr>
 </table>
 
 **History ›** opens one geyser's load shedding history full screen:
 
 - **Range:** **Today**, **7 days**, **30 days**, or **Custom** dates. The arrows step back and forward.
-- **Tiles:** the episodes, the tries, the time without gas and the longest episode.
-- **By day:** up to 7 days, a strip per day like the card's, with the tries. Longer ranges have a bar per day of
-  time without gas. Days older than the recorded history are marked **No history**.
-- **Time of day:** on the strips, drag across the days to list only the episodes at that time of day, with a summary.
-  Drag the window to move it, or its edges to resize it; the arrow keys work too. Tap outside it, or the × on its chip,
-  to clear it. It stays when the range changes, until the chart shows bars.
-- **Episodes:** newest first. Tap one to see when each try failed and when the flame lit. Its **History** button
-  opens Home Assistant's History page for that time.
+- **Tiles:** the episodes, the tries, the time without gas and the longest episode, over the whole range.
+- **By day:** a strip per day like the card's, with each day's waiting, gas and electric time, under a summary. More
+  than 7 days scroll. Days older than the recorded history are marked **No history**.
+- **Zoom:** **Show** picks the whole day or one of the schedule or timer windows in the range. Or drag the zoom bar
+  under the strips: its ends to resize, its middle to move; the arrow keys work too. The strips, the day figures, the
+  summary and the episode list follow it.
+- **Episodes:** newest first. Tap one to see the schedule or timer it fell in, when electric took over, and when each
+  try failed and the flame lit.
 
 An episode runs from the first failed ignition until the flame lights, the geyser stops trying, or now. Its tries are
 the failed ignitions plus the one that lit. The card reads Home Assistant's recorded history (the recorder keeps 10
-days by default), so it misses anything not recorded, and it adds no entities. It needs the load-shedding entities of
-0.7.0 or later, enabled, and says so when they are missing.
+days by default), so it misses anything not recorded, and it adds no entities. The schedule is when the recorded
+target is above 0 with vacation mode off and no timer running. It needs the load-shedding entities of 0.7.0 or later,
+enabled, and says so when they are missing.
 
 ```yaml
 type: custom:ezgeyser-load-shedding-card

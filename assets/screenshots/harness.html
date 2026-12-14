@@ -12,12 +12,12 @@
   #stage{display:inline-grid;gap:16px;padding:24px;align-items:start}
 </style>
 <script>
-  // The load shedding card scenes (the card, its details window and the episode window) run on a clock pinned to 10:13
-  // today, local time, so Today always shows the design's day: Date.now() and new Date() without arguments are shifted
-  // by a fixed offset, before any module loads. The other scenes keep the real clock.
+  // The load shedding card scenes (the card, its history window and the episode window) run on a clock pinned to 2:10 PM
+  // today, local time, the design's now, so Today always shows the design's day: Date.now() and new Date() without
+  // arguments are shifted by a fixed offset, before any module loads. The other scenes keep the real clock.
   if (/^(load-shedding-(card|history|episode)|shedding-(card|history)-)/.test(new URLSearchParams(location.search).get('s'))) {
     const RealDate = Date, pinned = new RealDate();
-    pinned.setHours(10, 13, 0, 0);
+    pinned.setHours(14, 10, 0, 0);
     const offset = pinned.getTime() - RealDate.now();
     window.Date = class extends RealDate {
       constructor(...args) { super(...(args.length ? args : [RealDate.now() + offset])); }
@@ -51,13 +51,17 @@ import { details, sheddingDetails } from '../../custom_components/ezgeyser/www/c
 // issues, I a timer running in vacation on the backup, J unreachable, and E the seconds of a retry, which the card shows
 // only after it saw the wait end, with demand.
 //
-// The load shedding card reads a made-up history (shedHistory), also local and relative to now: load shedding only
-// with heat demand on gas, each wait 10 minutes with its failed ignition (so tries ≈ minutes / 10) and the next a few
-// seconds after a failed retry, episodes that never overlap, a flame right after the last wait of a lit one, a
-// failed-ignition total that only rises, and today's ongoing episode reaching up to now and no further, the only time
-// the Load shedding badge shows. Its scenes run at 10:13 today (see the clock script above). The details window's
-// scenes show the same geyser over 7 and 30 days, so its history goes back 9 days (older days have none, as when Home
-// Assistant has removed them), with the design's older episodes too; the card's 3 days are the same either way.
+// The load shedding card reads a made-up history (boardHistory), also local and relative to now: the design's sample
+// days, made into the states of the geyser's entities. Load shedding only with heat demand on gas, inside a schedule
+// window or a timer; each wait 10 minutes with its failed ignition (so tries ≈ minutes / 10) and the next a few seconds
+// after a failed retry; episodes that never overlap; a flame right after the last wait of a lit one; a failed-ignition
+// total that only rises; and today's ongoing episode reaching up to now and no further, the only time the Load shedding
+// badge shows. The schedule sets the target to 55 °C from 5 to 9 AM, noon to 2:30 PM and 6 to 9 PM and to 0 outside
+// them; a timer sets it to 50 °C and runs its minutes down; vacation is never on. Gas heats only with demand; the
+// elements only during a timer (both together, as on hybrid) and on the evening entry, which has the electric backup:
+// it takes over 30 minutes into a wait and stops when gas lights. Its scenes run at 2:10 PM today (see the clock script
+// above). The history goes back 20 days (older days have none, as when Home Assistant has removed them), so 30 days
+// show the notice; the card's 3 days are the same either way.
 function at(days, hours, minutes = 0) {
   const date = new Date();
   date.setDate(date.getDate() + days); date.setHours(hours, minutes, 0, 0);
@@ -73,65 +77,114 @@ const event = (target, more = {}) => ({target_temperature:target, heating_off:ta
 // The mockup draws one element bar; a geyser with two elements is the card's default.
 const ONE_ELEMENT = {element_count:1};
 // The load shedding card's history, by card key: each entity's states as [{s, t}], t in whole-second milliseconds.
-// `failed` is the failed-ignition total nine days ago.
-const MINUTE = 60000, WAIT = 10 * MINUTE, RETRY = 4000;
+const MINUTE = 60000, WAIT = 10 * MINUTE, RETRY = 3000;
 const localTime = (days, hours, minutes = 0) => Date.parse(at(days, hours, minutes));
-function shedHistory(failed, build) {
-  const start = localTime(-9, 0);
-  const series = {load_shedding:[{s:'off', t:start}], failed_ignitions:[{s:String(failed), t:start}],
-    burner_left:[{s:'off', t:start}], burner_right:[{s:'off', t:start}]};
-  const add = (key, s, t) => series[key].push({s, t:Math.round(t / 1000) * 1000});
-  // Ordinary heating: both burner sides lit for `minutes`.
-  const heat = (from, minutes) => {
-    for (const side of ['burner_left', 'burner_right']) {
-      add(side, 'on', from); add(side, 'off', from + minutes * MINUTE);
-    }
+// The design's sample days (History.dc.html's makeDay, with its seed, so the strips match the boards): day i back from
+// today as [start, end] minutes after midnight of its timers, gas, waits and electric, today's cut at now (2:10 PM). One
+// change: a wait is whole 10-minute tries, so the boards' 15-minute morning waits are 20 here (the same tries).
+const NOW_MINUTES = 14 * 60 + 10, SCHEDULE = [[300, 540], [720, 870], [1080, 1260]], HISTORY_DAYS = 20;
+function boardDay(i, quiet) {
+  let seed = 4201 + i * 7919;
+  const r = () => {
+    seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
-  // `waits` 10-minute waits from `from`, each after a failed ignition, ending as `outcome`: 'lit' (the retry after the
-  // last wait lights, and the burner heats for 25 minutes), 'ongoing' (the last wait still runs) or the time heating
-  // was turned off (the geyser stops trying, ending the last wait early).
-  const episode = (from, waits, outcome) => {
-    for (let i = 0, t = from; i < waits; i++, t += WAIT + RETRY) {
-      add('failed_ignitions', String(++failed), t + 1000); add('load_shedding', 'on', t);
-      const last = i === waits - 1;
-      if (!last || outcome === 'lit') add('load_shedding', 'off', t + WAIT);
-      if (last && typeof outcome === 'number') add('load_shedding', 'off', outcome);
-      if (last && outcome === 'lit') heat(t + WAIT + 3000, 25);
+  const d = {timers:[], gas:[], waits:[], elec:[]};
+  // Morning: gas is usually 10 to 20 minutes late.
+  let w = r() < 0.8 ? 10 + Math.floor(r() * 3) * 5 : 0;
+  if (quiet) w = 0;
+  w = Math.ceil(w / 10) * 10;
+  if (w) d.waits.push([300, 300 + w]);
+  d.gas.push([300 + w, 300 + w + 40 + Math.floor(r() * 3) * 5], [455, 475]);
+  // Midday: almost always on time.
+  w = r() < 0.2 && !quiet ? 10 : 0;
+  if (w) d.waits.push([720, 730]);
+  d.gas.push([720 + w, 755 + w], [820, 835]);
+  // Evening: sometimes no gas all evening, with the electric backup after 30 minutes.
+  const e = r();
+  if ((e < 0.2 || i === 2) && !quiet) { d.waits.push([1080, 1260]); d.elec.push([1110, 1235]); }
+  else {
+    w = e < 0.6 && !quiet ? 20 + Math.floor(r() * 4) * 10 : 0;
+    if (w) d.waits.push([1080, 1080 + w]);
+    if (w >= 40) d.elec.push([1110, 1080 + w]);
+    d.gas.push([1080 + w, 1130 + w]);
+    if (w < 60) d.gas.push([1215, 1230]);
+  }
+  // Timers: a late one now and then; yesterday one that overlaps the midday schedule.
+  if (r() < 0.3 || i === 2) {
+    const s = 1270 + Math.floor(r() * 3) * 10, len = 30 + Math.floor(r() * 2) * 15;
+    d.timers.push([s, s + len]); d.gas.push([s, s + len - 5]);
+    if (r() < 0.5) d.elec.push([s, s + len - 10]);
+  }
+  if (i === 1) { d.timers.push([810, 900]); d.gas = d.gas.filter(g => g[0] !== 820); d.gas.push([840, 880]); d.elec.push([815, 845]); }
+  if (i === 0) {
+    // Today: the midday reheat is still waiting for gas.
+    if (!quiet) { d.gas = d.gas.filter(g => g[0] !== 820); d.waits.push([820, NOW_MINUTES]); }
+    for (const key of ['timers', 'gas', 'waits', 'elec']) {
+      d[key] = d[key].map(([s, e]) => [s, Math.min(e, NOW_MINUTES)]).filter(([s, e]) => e > s);
     }
+  }
+  for (const key of ['timers', 'gas', 'waits', 'elec']) d[key].sort((a, b) => a[0] - b[0]);
+  return d;
+}
+// `failed` is the failed-ignition total when the history starts.
+function boardHistory(failed, quiet = false) {
+  const series = Object.fromEntries(['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right', 'element_1',
+    'element_2', 'target', 'vacation', 'timer'].map(key => [key, []]));
+  const add = (key, s, t) => {
+    const points = series[key];
+    if (points[points.length - 1]?.s !== s) points.push({s, t:Math.round(t / 1000) * 1000});
   };
-  build({heat, episode});
+  const start = localTime(-(HISTORY_DAYS - 1), 0), now = Date.now(), tries = [];
+  for (const key of ['load_shedding', 'burner_left', 'burner_right', 'element_1', 'element_2', 'vacation']) add(key, 'off', start);
+  add('target', '0', start); add('timer', '0', start);
+  for (let i = HISTORY_DAYS - 1; i >= 0; i--) {
+    const d = boardDay(i, quiet), time = minutes => localTime(-i, 0) + minutes * MINUTE;
+    // The effective target and the timer's minutes left, at every schedule entry and timer start and end.
+    const marks = [...new Set([...SCHEDULE, ...d.timers].flat())].filter(m => i > 0 || m <= NOW_MINUTES).sort((a, b) => a - b);
+    for (const m of marks) {
+      const timer = d.timers.find(([s, e]) => s <= m && m < e);
+      add('timer', timer ? String(timer[1] - m) : '0', time(m));
+      add('target', timer ? '50' : SCHEDULE.some(([s, e]) => s <= m && m < e) ? '55' : '0', time(m));
+    }
+    // The waits: lit when gas heats from the wait's end (the retry after the last wait lights), ongoing when it reaches
+    // now, else stopped when the schedule ended, ending the last wait early.
+    const litAt = {}, ends = e => i > 0 || e < NOW_MINUTES;
+    for (const [a, b] of d.waits) {
+      const lights = d.gas.some(([s]) => s === b), end = ends(b) ? time(b) : now;
+      const count = lights ? Math.round((b - a) / 10) : Infinity;
+      let t = time(a);
+      for (let k = 0; k < count && t < end; k++, t += WAIT + RETRY) {
+        add('load_shedding', 'on', t); tries.push(t + 1000);
+        if (lights || t + WAIT < end) add('load_shedding', 'off', t + WAIT);
+        else if (ends(b)) add('load_shedding', 'off', end);
+        if (lights && k === count - 1) litAt[b] = t + WAIT + 3000;
+      }
+    }
+    for (const [s, e] of d.gas) {
+      for (const side of ['burner_left', 'burner_right']) {
+        add(side, 'on', litAt[s] ?? time(s)); if (ends(e)) add(side, 'off', time(e));
+      }
+    }
+    for (const [s, e] of d.elec) { add('element_1', 'on', time(s)); if (ends(e)) add('element_1', 'off', time(e)); }
+  }
+  add('failed_ignitions', String(failed), start);
+  for (const t of tries.sort((a, b) => a - b)) add('failed_ignitions', String(++failed), t);
   return series;
 }
-// The design's days, for its scenes' clock (10:13): today a lit episode at 6:48 AM and one ongoing since 9:45 AM, three
-// waits so far (the design's 9:41 AM would be four by 10:13), yesterday a lit one at 2:20 PM and one that stopped trying
-// when heating was turned off at 11:12 PM, the day before none; before that, for the details window, a lit one at
-// 9:15 PM five days ago, at 6:48 AM four days ago and at 11:02 AM three days ago after nine failed tries. In time
-// order, so the failed-ignition total rises with time.
-const MASTER_HISTORY = shedHistory(128, ({heat, episode}) => {
-  for (let day = -8; day <= -3; day++) heat(localTime(day, 6), 35);
-  episode(localTime(-5, 21, 15), 3, 'lit');
-  episode(localTime(-4, 6, 48), 1, 'lit');
-  episode(localTime(-3, 11, 2), 9, 'lit');
-  heat(localTime(-2, 6), 35); heat(localTime(-2, 18, 30), 30); heat(localTime(-1, 6), 35);
-  episode(localTime(-1, 14, 20), 3, 'lit');
-  episode(localTime(-1, 22, 5), 7, localTime(-1, 23, 12));
-  episode(localTime(0, 6, 48), 1, 'lit');
-  episode(localTime(0, 9, 45), 3, 'ongoing');
-});
-// No load shedding in the last 3 days; ordinary heating only.
-const QUIET_HISTORY = shedHistory(87, ({heat}) => {
-  heat(localTime(-3, 6), 40); heat(localTime(-2, 6), 40); heat(localTime(-1, 6), 40);
-});
+const MASTER_HISTORY = boardHistory(128);
+// The same days with no load shedding, as the Empty board: gas always lights, so no waits and no electric backup.
+const QUIET_HISTORY = boardHistory(87, true);
 const latest = (history, key) => history[key][history[key].length - 1];
-// The load-shedding readings now, from the end of the history, with the waiting total a geyser might have.
-const shedNow = history => ({load_shedding:latest(history, 'load_shedding').s,
-  failed_ignitions:latest(history, 'failed_ignitions').s, burner_left:latest(history, 'burner_left').s,
-  burner_right:latest(history, 'burner_right').s, shedding_time:'1460',
-  gas_retry:latest(history, 'load_shedding').s === 'on'
+// The readings now, from the end of the history, with the waiting total a geyser might have.
+const shedNow = history => ({...Object.fromEntries(['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right',
+  'element_1', 'element_2', 'target', 'vacation', 'timer'].map(key => [key, latest(history, key).s])),
+  shedding_time:'1460', gas_retry:latest(history, 'load_shedding').s === 'on'
     ? new Date(latest(history, 'load_shedding').t + WAIT).toISOString() : 'unknown'});
-// Ground Flr - Master bath waits for gas with demand (bottom more than 5 °C under target) on gas only.
-const MASTER = {name:'Ground Flr - Master bath', values:{top:'41.2', bottom:'36.4', target:'50',
-  next_event:at(1, 6), ...shedNow(MASTER_HISTORY)}, event:event(50), history:MASTER_HISTORY};
+// Ground Flr - Master bath waits for gas in its midday schedule window, with demand (bottom more than 5 °C under the
+// target) on gas only; heating stops at 2:30 PM.
+const MASTER = {name:'Ground Flr - Master bath', values:{top:'41.2', bottom:'36.4', next_event:at(0, 14, 30),
+  ...shedNow(MASTER_HISTORY)}, event:event(null), history:MASTER_HISTORY};
 const GEYSERS = {
   upstairs: {name:'Upstairs', values:{top:'39.5', bottom:'35.1', target:'0', next_event:at(0, 21, 30)},
     event:event(55, {heating_mode:'gas_backup', switch_over:true}), config:ONE_ELEMENT},
@@ -200,8 +253,8 @@ const GEYSERS = {
   shedMaster: MASTER,
   shedLoading: {...MASTER, history:'loading'},
   shedError: {...MASTER, history:'error'},
-  shedQuiet: {name:'Kitchen', values:{top:'55.6', bottom:'53.9', target:'55', next_event:at(1, 6),
-    ...shedNow(QUIET_HISTORY)}, event:event(55), history:QUIET_HISTORY},
+  shedQuiet: {name:'Kitchen', values:{top:'55.6', bottom:'53.9', next_event:at(0, 14, 30),
+    ...shedNow(QUIET_HISTORY)}, event:event(null), history:QUIET_HISTORY},
   shedOld: {name:'Garage', values:{top:'36.4', bottom:'33.0', target:'0', next_event:at(1, 6, 30)}, event:event(45),
     missing:['load_shedding','gas_retry','failed_ignitions','shedding_time']},
   stress: {name:'Ground Floor Master Bathroom', values:{top:'88.8', bottom:'47.2', target:'72.5', source:'hybrid', source_code:3,
@@ -243,10 +296,10 @@ const SCENES = {
   'shedding-retrying': {dark:false, columns:[345,345], cards:['lsE','lsE2'], shedSheets:true},
   'shedding-sheets': {dark:false, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
   'shedding-sheets-dark': {dark:true, columns:[380,380], cards:['lsA','lsB','lsD','lsH'], shedSheets:true},
-  // The load shedding card, as the design: today open, and yesterday open in dark, two episodes each, so both come out
-  // the same size. `open` is the day each card opens, 0 for today.
-  'load-shedding-card': {dark:false, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[0]},
-  'load-shedding-card-dark': {dark:true, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[1]},
+  // The load shedding card, as the design's Overview board: yesterday open in light and today open in dark, two episodes
+  // each, so both come out the same size. `open` is the day each card opens, 0 for today.
+  'load-shedding-card': {dark:false, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[1]},
+  'load-shedding-card-dark': {dark:true, readme:true, columns:[345], cards:['shedMaster'], shedding:true, open:[0]},
   // At 300 px, about the narrowest the grid allows (a whole section, on a narrow phone): closed, today open and
   // yesterday open. Loading, history unavailable, missing entities, and a geyser with no load shedding with today open,
   // at 345 and 300 px. Not in the README.
@@ -258,33 +311,39 @@ const SCENES = {
     .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
   'shedding-card-states-dark': {dark:true, columns:[345,300], cards:['shedLoading','shedError','shedOld','shedQuiet']
     .flatMap(id => [id, id]), shedding:true, open:[null,null,null,null,null,null,0,0]},
-  // The load shedding card's details window (History in its footer), 7 days, at a phone's width in light and dark and
-  // wide (header and range side by side, the chart beside the episodes), and the episode window over it for the 11:02
-  // AM episode three days ago. `history` is what each card's window shows. The window is drawn over its column rather
-  // than over the whole page, so only it shows on the transparent page; behind the episode window it is dimmed instead
-  // of the page, as in the other details shots.
+  // The card's history window (History in its footer), 7 days of the whole day, at a phone's width in light and dark and
+  // wide (the History board), and the episode window over it for the evening that never got gas two days ago (the
+  // Episode board). `history` is what each card's window shows: 'week' as it opens, 'today', 'month' or the 'custom'
+  // panel, or the 'episode' window. The window is drawn over its column rather than over the whole page, so only it
+  // shows on the transparent page; behind the episode window it is dimmed instead of the page, as in the other details
+  // shots.
   'load-shedding-history': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['week']},
   'load-shedding-history-dark': {dark:true, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['week']},
   'load-shedding-history-wide': {dark:false, readme:true, columns:[1200], cards:['shedMaster'], shedding:true, history:['week']},
   'load-shedding-episode': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true, history:['episode']},
-  // The time-of-day filter, dragged across the strips from 8:30 to 10:30 PM as the design: wide in dark, and at a
-  // phone's width in light. `filter` is each card's drag, in minutes after midnight.
-  'load-shedding-history-filter': {dark:true, readme:true, columns:[1200], cards:['shedMaster'], shedding:true,
-    history:['week'], filter:[[1230, 1350]]},
-  'load-shedding-history-filter-light': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true,
-    history:['week'], filter:[[1230, 1350]]},
-  // The details window at 300 px (the narrow layout), 30 days (older than the history: the notice and hatched bars),
-  // the custom range panel, and a geyser with no load shedding in the range. Not in the README.
-  'shedding-history-check': {dark:false, columns:[300,440,440,440],
-    cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
-  'shedding-history-check-dark': {dark:true, columns:[300,440,440,440],
-    cards:['shedMaster','shedMaster','shedMaster','shedQuiet'], shedding:true, history:['week','month','custom','week']},
-  // The filter at 300 px, at either end of the day (the pill keeps over the strips), and one that finds nothing at
-  // 440 and 300 px. Not in the README.
-  'shedding-history-filter-check': {dark:false, columns:[300,300,300,440,300], cards:Array(5).fill('shedMaster'),
-    shedding:true, history:Array(5).fill('week'), filter:[[1230, 1350], [0, 60], [1380, 1440], [180, 300], [180, 300]]},
-  'shedding-history-filter-check-dark': {dark:true, columns:[300,300,300,440,300], cards:Array(5).fill('shedMaster'),
-    shedding:true, history:Array(5).fill('week'), filter:[[1230, 1350], [0, 60], [1380, 1440], [180, 300], [180, 300]]},
+  // Zoomed: picked from the Show menu, the 6 – 9 PM schedule window, wide in dark (the Window board with its menu
+  // closed), and dragged on the zoom bar from 5 to 7 AM at a phone's width (the Morning board). `zoom` is each card's
+  // zoom window: `pick` an option of the Show menu, `drag` the zoom bar or `set` it outright ([from, to], minutes after
+  // midnight); `menu` leaves the Show menu open.
+  'load-shedding-history-zoom': {dark:true, readme:true, columns:[1200], cards:['shedMaster'], shedding:true,
+    history:['week'], zoom:[{pick:[1080, 1260]}]},
+  'load-shedding-history-zoom-light': {dark:false, readme:true, columns:[440], cards:['shedMaster'], shedding:true,
+    history:['week'], zoom:[{drag:[300, 420]}]},
+  // The window at 300 px (the Narrow board), 30 days scrolling in their 7-day box zoomed to 6 – 9 PM with history 20 days
+  // back (the Month board), Today (the Today board), the custom range panel (the Custom board) and a geyser with no
+  // load shedding in the range (the Empty board). Not in the README.
+  'shedding-history-check': {dark:false, columns:[300,440,440,440,440], cards:[...Array(4).fill('shedMaster'), 'shedQuiet'],
+    shedding:true, history:['week','month','today','custom','week'], zoom:[null, {pick:[1080, 1260]}]},
+  'shedding-history-check-dark': {dark:true, columns:[300,440,440,440,440], cards:[...Array(4).fill('shedMaster'), 'shedQuiet'],
+    shedding:true, history:['week','month','today','custom','week'], zoom:[null, {pick:[1080, 1260]}]},
+  // The Show menu open on 6 – 9 PM wide (the Window board) and on the whole day at 300 px; at 300 px the zoom at either
+  // end of the day and 30 days scrolling zoomed; and a zoom with no episodes in it at 440 and 300 px. Not in the README.
+  'shedding-history-zoom-check': {dark:false, columns:[1200,300,300,300,300,440,300], cards:Array(7).fill('shedMaster'),
+    shedding:true, history:['week','week','week','week','month','week','week'], zoom:[{pick:[1080, 1260], menu:true},
+    {menu:true}, {set:[0, 60]}, {set:[1380, 1440]}, {pick:[1080, 1260]}, {set:[180, 300]}, {set:[180, 300]}]},
+  'shedding-history-zoom-check-dark': {dark:true, columns:[1200,300,300,300,300,440,300], cards:Array(7).fill('shedMaster'),
+    shedding:true, history:['week','week','week','week','month','week','week'], zoom:[{pick:[1080, 1260], menu:true},
+    {menu:true}, {set:[0, 60]}, {set:[1380, 1440]}, {pick:[1080, 1260]}, {set:[180, 300]}, {set:[180, 300]}]},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -318,10 +377,10 @@ const SHEETS = {
 // Where the details window starts below its card's top, and room for the tallest window and its shadow below that.
 const DETAILS_TOP = 132, DETAILS_HEIGHT = 380;
 const DEFAULTS = {source:'gas', source_code:1, top_ok:'on', bottom_ok:'on', burner_left:'off', burner_right:'off',
-  element_1:'off', element_2:'off', boost:'off', vacation:'off', next_event:'unknown', wifi:'good', cloud:'on',
+  element_1:'off', element_2:'off', boost:'off', vacation:'off', next_event:'unknown', timer:'0', wifi:'good', cloud:'on',
   clock:'off', load_shedding:'off', gas_retry:'unknown', failed_ignitions:'0', shedding_time:'0'};
-const isSensor = key =>
-  ['top','bottom','target','source','next_event','wifi','gas_retry','failed_ignitions','shedding_time'].includes(key);
+const isSensor = key => ['top','bottom','target','source','next_event','timer','wifi','gas_retry','failed_ignitions',
+  'shedding_time'].includes(key);
 
 function states(id, values, override, attributes = GEYSERS[id].event, changed = '2026-11-11T07:42:00') {
   const all = {...DEFAULTS, ...values};
@@ -362,93 +421,155 @@ function callWS(message) {
   })));
 }
 
+// Layout helpers for the load shedding scenes. `shown` are the rectangles of the elements that show; `crowded` the
+// pairs of them in a row that come closer than `gap` px; `outside` those not inside `box` (to half a pixel).
+const shown = elements => [...elements].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+  .map(e => e.getBoundingClientRect());
+const crowded = (rects, gap) => rects.slice(1).filter((r, j) => r.left < rects[j].right + gap && r.top < rects[j].bottom
+  && rects[j].top < r.bottom).length;
+const outside = (rects, box) => rects.filter(r => r.left < box.left - .5 || r.right > box.right + .5).length;
+const name = element => element.className.baseVal ?? element.className;
+// Texts that must show in full: never cut off, never shortened with an ellipsis.
+function clipped(root, selectors, at) {
+  return [...root.querySelectorAll(selectors.join(','))]
+    .filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + .5).map(e => `${at}: ${name(e)} is clipped`);
+}
+// Nothing past the left or right of `box`'s border (its content box).
+function leaving(container, at, what) {
+  const box = container.getBoundingClientRect();
+  const left = box.left + container.clientLeft, right = left + container.clientWidth;
+  return [...container.querySelectorAll('*')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return (r.width || r.height) && (r.left < left - .5 || r.right > right + .5);
+  }).map(e => `${at}: ${name(e)} leaves the ${what}`);
+}
+// Every strip from the same left to the same right as `box` (the axis or the zoom bar).
+function aligned(strips, box, at, what) {
+  const off = [...strips].map(s => s.getBoundingClientRect())
+    .filter(r => Math.abs(r.left - box.left) > .5 || Math.abs(r.right - box.right) > .5);
+  return off.length ? [`${at}: ${off.length} strips not lined up with the ${what}`] : [];
+}
+// Hour labels: apart from each other and inside their axis.
+function labels(axis, at, what) {
+  if (!axis) return [`${at}: no ${what}`];
+  const rects = shown(axis.querySelectorAll('span'));
+  return [...(crowded(rects, 4) ? [`${at}: ${what} labels overlap`] : []),
+    ...(outside(rects, axis.getBoundingClientRect()) ? [`${at}: ${what} labels leave the axis`] : [])];
+}
+// The legend's keys: apart and inside it.
+function legend(root, at) {
+  const box = root.querySelector('.legend')?.getBoundingClientRect();
+  if (!box) return [`${at}: no legend`];
+  const keys = shown(root.querySelectorAll('.legend .key'));
+  return [...(keys.length !== 5 ? [`${at}: ${keys.length} legend keys`] : []),
+    ...(crowded(keys, 6) ? [`${at}: legend keys overlap`] : []), ...(outside(keys, box) ? [`${at}: a legend key leaves it`] : [])];
+}
+
 // What every load shedding card scene must hold: the state the scene means (the day rows, with the right day open, or a
-// message), nothing outside the card's border, the title, day names, times, durations, outcomes, badge and total in
-// full, and the hour labels apart from each other and lined up with the strips.
+// message), the badge only while the geyser waits for gas, nothing outside the card's border, the title, day names,
+// figures, times, durations, outcomes, badge and total in full, each day's name apart from its figure, the legend's
+// keys apart, and the hour labels apart from each other and lined up with the strips.
 function checkShedding(cards, open) {
   const problems = [];
   cards.forEach(([id, card], i) => {
-    const root = card.shadowRoot, haCard = root.querySelector('ha-card'), box = haCard.getBoundingClientRect();
-    const width = Math.round(box.width), at = `${id} at ${width}px`;
-    const rows = root.querySelectorAll('.day'), shown = [...root.querySelectorAll('.episodes:not([hidden])')];
+    const root = card.shadowRoot, haCard = root.querySelector('ha-card');
+    const at = `${id} at ${Math.round(haCard.getBoundingClientRect().width)}px`;
+    const rows = root.querySelectorAll('.day'), lists = [...root.querySelectorAll('.episodes:not([hidden])')];
     if (typeof GEYSERS[id].history === 'object') {
       if (rows.length !== 3) problems.push(`${at}: ${rows.length} day rows`);
-      const wrong = open[i] == null ? shown.length : shown[0]?.parentElement !== rows[open[i]];
+      const wrong = open[i] == null ? lists.length : lists[0]?.parentElement !== rows[open[i]];
       if (wrong) problems.push(`${at}: wrong day open`);
-    } else if (!root.querySelector('.message')) problems.push(`${at}: no message`);
-    const left = box.left + haCard.clientLeft, right = left + haCard.clientWidth;
-    for (const element of haCard.querySelectorAll('*')) {
-      const r = element.getBoundingClientRect();
-      if ((r.width || r.height) && (r.left < left - .5 || r.right > right + .5)) {
-        problems.push(`${at}: ${element.className.baseVal ?? element.className} leaves the card`);
+      const axis = root.querySelector('.axis');
+      problems.push(...labels(axis, at, 'hour'), ...legend(root, at));
+      if (axis) problems.push(...aligned(root.querySelectorAll('.strip'), axis.getBoundingClientRect(), at, 'hour axis'));
+      for (const line of root.querySelectorAll('.day-line')) {
+        if (crowded(shown(line.children), 4)) problems.push(`${at}: a day line is crowded`);
       }
-    }
-    const full = ['.title', '.day-label', '.range', '.summary', '.duration', '.outcome', '.badge', '.total'];
-    for (const element of haCard.querySelectorAll(full.join(','))) {
-      const clipped = element.getClientRects().length && element.scrollWidth > element.clientWidth + .5;
-      if (clipped) problems.push(`${at}: ${element.className} is clipped`);
-    }
-    const labels = [...root.querySelectorAll('.axis-labels span')].filter(s => s.getClientRects().length)
-      .map(s => s.getBoundingClientRect());
-    labels.slice(1).forEach((r, j) => r.left < labels[j].right + 4 && problems.push(`${at}: hour labels overlap`));
-    const axis = root.querySelector('.axis-labels')?.getBoundingClientRect();
-    const strip = root.querySelector('.strip')?.getBoundingClientRect();
-    if (axis && strip && (Math.abs(axis.left - strip.left) > .5 || Math.abs(axis.right - strip.right) > .5)) {
-      problems.push(`${at}: hour axis not under the strips`);
-    }
+    } else if (!root.querySelector('.message')) problems.push(`${at}: no message`);
+    if (Boolean(root.querySelector('.badge')) !== (GEYSERS[id].values.load_shedding === 'on')) problems.push(`${at}: wrong badge`);
+    problems.push(...leaving(haCard, at, 'card'));
+    problems.push(...clipped(haCard, ['.title', '.day-label', '.day-waited', '.range', '.summary', '.duration', '.outcome',
+      '.badge', '.total', '.history-button'], at));
   });
   return problems;
 }
 
-// What every details window scene must hold: the window open with its data (no loading or error message), the layout
-// its width means (the tiles in one row when wide, two-line episode rows when narrow), nothing outside the window's
-// border, and the texts that never shorten in full. The episode window: open, with a chip per try.
-const HISTORY_FULL = ['.tile-value', '.range-label', '.preset', '.episode-when', '.episode-duration', '.outcome',
-  '.strip-tries', '.strip-day', '.section-note', '.empty-title', '.notice', '.custom-hint', '.filter-pill', '.filter-chip'];
-// A scene's filter: its pill over the strips, with the range it was dragged to, and the chip and summary in the list.
-function checkFilter(root, at, filter) {
-  const problems = [];
-  const pill = root.querySelector('.filter-pill'), area = root.querySelector('.filter-area');
-  if (!filter) return root.querySelector('.filter-window') ? [`${at}: a filter is set`] : [];
-  if (!pill || !area || !root.querySelector('.filter-chip') || !root.querySelector('.filter-summary')) {
-    return [`${at}: no filter`];
-  }
-  const p = pill.getBoundingClientRect(), a = area.getBoundingClientRect();
-  if (p.left < a.left - .5 || p.right > a.right + .5) problems.push(`${at}: the pill leaves the strips`);
-  const now = area.getAttribute('aria-valuenow');
-  if (Number(now) !== filter[0]) problems.push(`${at}: filter from ${now}, not ${filter[0]}`);
-  return problems;
-}
-function checkHistory(cards, actions, filters = []) {
+// What every history window scene must hold: the window open with its data (no loading or error message), the layout its
+// width means (the totals in one row when wide, two-line episode rows when narrow), nothing outside the window's border,
+// the texts that never shorten in full, the range the scene means (one day today, 7, or 20 scrolling in their 7-day box
+// with the notice and the hatched end for 30 days), the zoom it set (the bar's window, the label and the chip), the Show
+// menu open only when it says so and inside the window, the time axis, every strip and the zoom bar from the same left to
+// the same right, their hour labels apart, the legend's keys apart, and each day's name apart from its figures. The
+// episode window: open, with its 18 tries, the schedule it fell in and the electric backup.
+const HISTORY_FULL = ['.title', '.tile-label', '.tile-value', '.range-label', '.preset', '.summary-sentence', '.select-label',
+  '.option-label', '.option-note', '.menu-head', '.day-name', '.stat-wait', '.stat', '.zoom-label', '.zoom-chip',
+  '.list-note', '.list-none', '.episode-when', '.episode-time', '.episode-tries', '.episode-duration', '.outcome',
+  '.empty-title', '.notice', '.custom-hint', '.scroll-note', '.no-history span', '.show-all'];
+const DAYS_IN = {week:7, episode:7, today:1, month:20};
+function checkHistory(cards, scene) {
   const problems = [];
   cards.forEach(([id, card], i) => {
-    const root = card.shadowRoot, sheet = root.querySelector('.sheet'), box = sheet.getBoundingClientRect();
-    const width = Math.round(box.width), at = `${id} ${actions[i]} at ${width}px`;
+    const root = card.shadowRoot, sheet = root.querySelector('.sheet'), action = scene.history[i];
+    const width = Math.round(sheet.getBoundingClientRect().width), at = `${id} ${action} at ${width}px`;
+    const zoom = scene.zoom?.[i], range = zoom?.pick ?? zoom?.drag ?? zoom?.set ?? [0, 1440];
     if (!root.querySelector('dialog.history').open) problems.push(`${at}: window closed`);
     if (root.querySelector('.window-message')) problems.push(`${at}: ${root.querySelector('.window-message').textContent}`);
-    const left = box.left + sheet.clientLeft, right = left + sheet.clientWidth;
-    for (const element of sheet.querySelectorAll('*')) {
-      const r = element.getBoundingClientRect();
-      if ((r.width || r.height) && (r.left < left - .5 || r.right > right + .5)) {
-        problems.push(`${at}: ${element.className.baseVal ?? element.className} leaves the window`);
-      }
-    }
-    for (const element of sheet.querySelectorAll(HISTORY_FULL.join(','))) {
-      const clipped = element.getClientRects().length && element.scrollWidth > element.clientWidth + .5;
-      if (clipped) problems.push(`${at}: ${element.className} is clipped`);
-    }
+    problems.push(...leaving(sheet, at, 'window'), ...clipped(sheet, HISTORY_FULL, at));
     const tiles = [...sheet.querySelectorAll('.tile')].map(t => Math.round(t.getBoundingClientRect().top));
     if (tiles.length && (new Set(tiles).size === 1) !== width >= 720) problems.push(`${at}: wrong tile layout`);
     const time = sheet.querySelector('.episode-time');
     if (time && (time.getClientRects().length > 0) !== width < 360) problems.push(`${at}: wrong episode rows`);
-    if (actions[i] === 'episode') {
-      const episode = root.querySelector('dialog.episode-window');
-      if (!episode.open || !episode.querySelector('.try.lit')) problems.push(`${at}: no episode window`);
-    }
     if (root.querySelector('.head .badge')) problems.push(`${at}: a badge in the window`);
-    if (actions[i] === 'week') problems.push(...checkFilter(root, at, filters[i]));
+    // The range.
+    const days = sheet.querySelectorAll('.day-row'), list = sheet.querySelector('.day-list');
+    if (action in DAYS_IN && days.length !== DAYS_IN[action]) problems.push(`${at}: ${days.length} days`);
+    const scrolling = Boolean(sheet.querySelector('.by-day.scrolling'));
+    if (scrolling !== (action === 'month')) problems.push(`${at}: ${scrolling ? '' : 'not '}scrolling`);
+    if (scrolling && (Math.abs(list.clientHeight - 410) > 1 || list.scrollHeight <= list.clientHeight)) {
+      problems.push(`${at}: the day list is ${list.clientHeight} px of ${list.scrollHeight}`);
+    }
+    if ((action === 'month') !== Boolean(sheet.querySelector('.notice') && sheet.querySelector('.no-history'))) {
+      problems.push(`${at}: wrong history notice`);
+    }
+    if (action === 'today' && !sheet.querySelector('.strip .now')) problems.push(`${at}: no now line`);
+    if (action === 'custom' && !sheet.querySelector('#custom-range')) problems.push(`${at}: no custom panel`);
+    const quiet = GEYSERS[id].history === QUIET_HISTORY;
+    if (quiet !== Boolean(sheet.querySelector('.empty-state'))) problems.push(`${at}: wrong empty state`);
+    // The zoom and the Show menu.
+    const bar = sheet.querySelector('.zoom-bar'), zoomed = range[1] - range[0] < 1440;
+    if (!bar) problems.push(`${at}: no zoom bar`);
+    else {
+      if (Number(bar.getAttribute('aria-valuenow')) !== range[0]) problems.push(`${at}: zoom from ${bar.getAttribute('aria-valuenow')}`);
+      if (outside(shown(bar.querySelectorAll('.zoom-window')), bar.getBoundingClientRect())) problems.push(`${at}: the zoom window leaves its bar`);
+      problems.push(...aligned(sheet.querySelectorAll('.strip'), bar.getBoundingClientRect(), at, 'zoom bar'));
+    }
+    if (!quiet && zoomed !== Boolean(sheet.querySelector('.zoom-chip'))) problems.push(`${at}: wrong zoom chip`);
+    if ((sheet.querySelector('.zoom-label')?.textContent === 'Whole day') === zoomed) problems.push(`${at}: wrong zoom label`);
+    const menu = sheet.querySelector('.menu');
+    if (Boolean(menu) !== Boolean(zoom?.menu)) problems.push(`${at}: the Show menu is ${menu ? 'open' : 'closed'}`);
+    // Every colour key of the Show control and its menu the same small swatch.
+    const keys = shown(sheet.querySelectorAll('.window-key')).filter(r => Math.round(r.width) !== 14 || Math.round(r.height) !== 12);
+    if (keys.length) problems.push(`${at}: a Show swatch is ${Math.round(keys[0].width)} × ${Math.round(keys[0].height)} px`);
+    for (const option of sheet.querySelectorAll('.option')) {
+      if (crowded(shown(option.children), 4)) problems.push(`${at}: a Show menu option is crowded`);
+    }
+    // The axes, the strips, the legend and the day lines.
+    const axis = sheet.querySelector('.time-axis');
+    problems.push(...labels(axis, at, 'time axis'), ...labels(sheet.querySelector('.zoom-axis'), at, 'zoom bar'),
+      ...legend(sheet, at));
+    if (axis) problems.push(...aligned(sheet.querySelectorAll('.strip'), axis.getBoundingClientRect(), at, 'time axis'));
+    for (const line of sheet.querySelectorAll('.day-line')) {
+      if (crowded(shown(line.children), 8)) problems.push(`${at}: a day line is crowded`);
+    }
+    if (action === 'episode') {
+      const episode = root.querySelector('dialog.episode-window');
+      const facts = [...episode.querySelectorAll('dt')].map(dt => dt.textContent);
+      if (!episode.open || episode.querySelectorAll('.try.failed').length !== 18 || !facts.includes('During')
+        || !facts.includes('Electric took over')) problems.push(`${at}: wrong episode window`);
+      problems.push(...leaving(episode.querySelector('.episode-sheet'), at, 'episode window'));
+    }
   });
-  return problems;
+  return [...new Set(problems)];
 }
 
 // What every scene must hold: no footer item outside the footer or over another, Unknown and the state word in full or
@@ -491,30 +612,47 @@ function checkLayout(cards, expectedWord = {}) {
   return problems;
 }
 
-// Opens each card's details window from its footer, over the card's column and as wide as it, with the design's card
-// look at every width, then what the scene's `history` says: 'week' as it opens, 'month', the 'custom' panel, or the
-// 'episode' window for the 9-try episode three days ago, over the window and centred on it as in the design, with the
-// window dimmed. The cards themselves are hidden; the page grows to the windows' height.
+// Opens each card's history window from its footer, over the card's column and as wide as it, with the design's page
+// look at every width (a phone's padding under 600 px), then what the scene's `history` says: 'week' as it opens,
+// 'today', 'month', the 'custom' panel, or the 'episode' window for the 18-try evening two days ago, over the window and
+// centred on it as in the design, with the window dimmed; then the scene's `zoom`. The cards themselves are hidden; the
+// page grows to the windows' height.
 const WINDOW_STYLE = `ha-card{display:none}
   dialog.history{inset:auto;margin:0;height:auto;max-height:none;overflow:visible;padding:0;background:none}
   dialog.history::backdrop,dialog.episode-window::backdrop{background:none}
-  .sheet{padding:14px 16px 16px;border:1px solid var(--line);border-radius:16px}`;
-const settle = () => new Promise(resolve => setTimeout(resolve, 100));
-// A mouse drag across the strips from one time of day to another, as pointer events on the slider; each move writes the
-// window again, so every event goes to the slider as it is then.
-async function dragFilter(root, [from, to]) {
-  const area = () => root.querySelector('.filter-area');
+  .sheet{border:1px solid var(--line)}`;
+// Long enough for a reply and a render; short, as capture.sh gives each scene 3 s of the page's time.
+const settle = () => new Promise(resolve => setTimeout(resolve, 30));
+// A mouse drag along the zoom bar from one time of day to another, as pointer events on the slider; each move writes the
+// bar again, so every event goes to the bar as it is then.
+async function dragZoom(root, [from, to]) {
+  const bar = () => root.querySelector('[data-zoom-bar]');
   const point = minutes => {
-    const box = area().getBoundingClientRect();
+    const box = bar().getBoundingClientRect();
     return {clientX:box.left + minutes / 1440 * box.width, clientY:box.top + box.height / 2};
   };
-  const fire = (type, minutes) => area().dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true,
+  const fire = (type, minutes) => bar().dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true,
     cancelable:true, pointerId:1, pointerType:'mouse', isPrimary:true, button:0, buttons:type === 'pointerup' ? 0 : 1,
     ...point(minutes)}));
   fire('pointerdown', from);
   for (let m = from; m <= to; m += 15) fire('pointermove', m);
   fire('pointerup', to);
   await settle();
+}
+// The scene's zoom window: an option picked from the Show menu, a drag on the zoom bar, or set outright (the ends of
+// the day, which a drag can't start from); then the Show menu opened, when the scene says so.
+async function setZoom(card, zoom) {
+  const root = card.shadowRoot;
+  if (zoom.pick) {
+    root.querySelector('[data-menu]').click();
+    await settle();
+    const [from, to] = zoom.pick;
+    root.querySelector(`[data-option][data-from="${from}"][data-to="${to}"]`).click();
+  }
+  if (zoom.drag) await dragZoom(root, zoom.drag);
+  if (zoom.set) card._setZoom({from:zoom.set[0], to:zoom.set[1]});
+  await settle();
+  if (zoom.menu) root.querySelector('[data-menu]').click();
 }
 async function showHistory(cards, scene, stage) {
   let bottom = 0;
@@ -524,14 +662,16 @@ async function showHistory(cards, scene, stage) {
     root.querySelector('[data-action="history"]').click();
     Object.assign(root.querySelector('dialog.history').style,
       {left:`${box.left}px`, top:`${box.top}px`, width:`${scene.columns[i]}px`});
+    if (scene.columns[i] < 600) root.querySelector('.sheet').style.padding = '14px 16px 16px';
     await settle();
-    if (action === 'month' || action === 'custom') root.querySelector(`[data-preset="${action}"]`).click();
-    if (scene.filter?.[i]) await dragFilter(root, scene.filter[i]);
+    if (['today', 'month', 'custom'].includes(action)) root.querySelector(`[data-preset="${action}"]`).click();
+    await settle();
+    if (scene.zoom?.[i]) await setZoom(card, scene.zoom[i]);
     if (action === 'episode') {
-      [...root.querySelectorAll('[data-episode]')].find(row => row.textContent.includes('10 tries')).click();
-      const width = Math.min(360, scene.columns[i] - 32);
+      [...root.querySelectorAll('[data-episode]')].find(row => row.textContent.includes('18 tries')).click();
+      const width = Math.min(400, scene.columns[i] - 32);
       Object.assign(root.querySelector('dialog.episode-window').style, {inset:'auto', margin:'0',
-        left:`${box.left + (scene.columns[i] - width) / 2}px`, top:`${box.top + 190}px`, width:`${width}px`});
+        left:`${box.left + (scene.columns[i] - width) / 2}px`, top:`${box.top + 110}px`, width:`${width}px`});
       root.append(Object.assign(document.createElement('style'), {textContent:'.sheet{filter:brightness(.55)}'}));
     }
     await settle();
@@ -614,7 +754,7 @@ async function main() {
   // A tap on the day to open.
   scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());
   if (scene.history) await showHistory(cards, scene, stage);
-  const problems = scene.history ? checkHistory(cards, scene.history, scene.filter)
+  const problems = scene.history ? checkHistory(cards, scene)
     : scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }

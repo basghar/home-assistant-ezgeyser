@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.3 (2026-12-14)
+
+- Load shedding: each day strip now shows what was planned and what happened. A tint marks the schedule and the
+  timer. The top half has the time waiting for gas, with a line per failed try, and the time on gas. The bottom half
+  has the time on electric. Today greys out the hours still to come. All of it comes from the recorded history of the
+  geyser's target, vacation mode, timer, burners and elements; no new entities.
+- Load shedding card: each day's line says how long it waited, a legend explains the strip, and corners are square.
+- Load shedding history: every range has a strip per day, and more than 7 days scroll. The bars view is gone. The day
+  line gives each day's waiting, gas and electric time, under a summary sentence.
+- Load shedding history: the time-of-day filter becomes a zoom. Pick a schedule or timer window, or the whole day,
+  under **Show**, or drag the zoom bar under the strips; the arrow keys work too. The strips, the day figures, the
+  summary and the episode list follow it; the tiles still count the whole range.
+- Load shedding episode: shows the schedule or timer it fell in, when electric took over, and the tries in a grid,
+  and says when the geyser stopped because the schedule or timer ended. The **History** and **Close** buttons go;
+  close with ×.
+
 ## 0.8.2 (2026-12-09)
 
 - Load shedding history: a time-of-day filter. Drag across the day strips to pick a time window, snapped to 15

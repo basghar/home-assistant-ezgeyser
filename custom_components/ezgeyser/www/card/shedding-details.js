@@ -1,53 +1,71 @@
-// The load shedding details window: one geyser's gas load shedding over a chosen range of days (today, 7 days, 30 days
-// or a custom range of up to 31), its time-of-day filter, and the episode window over it. Works on the episodes of
-// shedding-history.js; dates are 'YYYY-MM-DD' calendar dates in the display zone, times are milliseconds since the
-// epoch, and a time-of-day filter is { from, to } in minutes after midnight.
+// The load shedding history window: one geyser's gas load shedding over a chosen range of days (today, 7 days, 30 days
+// or a custom range of up to 31), a strip per day zoomed to one part of the day, and the episode window over it. Works
+// on the episodes and the timeline of shedding-history.js; dates are 'YYYY-MM-DD' calendar dates in the display zone,
+// times are milliseconds since the epoch, and a zoom window is { from, to } in minutes after midnight.
 import { clockTime, displayZone } from './schedule.js';
-import { duration } from './load-shedding.js';
 import {
+  NO_TIMELINE,
   OUTCOME_LABELS,
+  WHOLE_DAY,
   calendarDay,
+  clip,
+  dayLabel,
+  dayPart,
+  dayRows,
   dayStart,
   episodesIn,
   historyRequest,
   joinTimes,
+  merge,
   minutesIn,
+  overlap,
   percent,
+  shortDuration,
   shownMinutes,
-  shownSpan,
   spokenDuration,
-  stripRows,
   summary,
   timeRange,
+  totalMs,
+  waitSpan,
+  wholeMinutes,
 } from './shedding-history.js';
+
+export { WHOLE_DAY };
 
 export const PRESETS = ['today', 'week', 'month', 'custom'];
 export const PRESET_DAYS = { today: 1, week: 7, month: 30 };
 export const MAX_DAYS = 31;
-export const EPISODES_SHOWN = 6;
+// Episodes listed before "Show all N episodes"; fewer in the narrow layout.
+export const EPISODES_SHOWN = 9;
+export const EPISODES_SHOWN_NARROW = 5;
+// The zoom window snaps to this many minutes, and is never shorter than ZOOM_MIN.
+export const ZOOM_STEP = 5;
+export const ZOOM_MIN = 30;
+// A press this close to an end of the zoom window, in pixels, grabs that end.
+export const ZOOM_EDGE = 9;
+// More days than this scroll inside a box this many days tall.
+export const SCROLL_DAYS = 7;
 
 const PRESET_LABELS = { today: 'Today', week: '7 days', month: '30 days', custom: 'Custom' };
-// Up to this many days the chart shows a strip per day, and the time-of-day filter with it; beyond, a bar per day.
-export const STRIP_DAYS = 7;
-// The time-of-day filter snaps to this many minutes, and is at least this long.
-export const FILTER_STEP = 15;
-// A drag this close to an edge of the filter, in pixels, moves that edge.
-export const FILTER_EDGE = 10;
 const DAY_MINUTES = 24 * 60;
-// The filter an arrow key starts with: an hour from noon.
-const FILTER_START = { from: 12 * 60, to: 13 * 60 };
-// Round tops for the bar chart's scale, in hours.
-const SCALE_HOURS = [1, 2, 3, 4, 6, 8, 12, 24];
-// Axis labels: centres at least this far apart (in % of the chart); an end label hangs inwards from its end, so a label
-// beside it keeps more room.
-const AXIS_GAP = 18;
-const AXIS_END_GAP = 25;
+// The window an arrow key starts from the whole day: two hours from noon.
+const ZOOM_START = { from: 12 * 60, to: 14 * 60 };
+// The zoom bar's shading: the day in 15-minute buckets.
+const BUCKET = 15;
+// Timer windows in the Show menu are widened to the half hour.
+const TIMER_SLOT = 30;
+// The recorder sees a schedule or timer start or end a little after the geyser's clock does (the poll, and a device
+// clock up to a couple of minutes off), so windows snap outwards only past this much.
+const SNAP_SLACK = 2;
+// A stopped episode that ends this close to the end of its schedule or timer stopped because it ended.
+const ENDED_WITH = 2;
+// An interval that ends this close to now is still running.
+const OPEN_SLACK = 90 * 1000;
 const NOTE = 'After each failed try the geyser waits 10 minutes before trying gas again.';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const DAY = 24 * 60 * MINUTE;
-const HISTORY_MARGIN = 15 * MINUTE;
 
 // Calendar dates are UTC midnights (as calendarDay returns them) while worked on, and 'YYYY-MM-DD' outside.
 const isoDate = (day) => new Date(day).toISOString().slice(0, 10);
@@ -96,9 +114,6 @@ export function rangeWindows(current, timeZone) {
 
 export const atToday = (current, now, timeZone) => current.to === isoDate(calendarDay(now, timeZone));
 
-// Whether a range's chart has a strip per day, and so the time-of-day filter.
-export const hasStrips = (current) => span(parseDate(current.from), parseDate(current.to)) <= STRIP_DAYS;
-
 export const detailsRequest = (entityIds, windows, now) =>
   historyRequest(entityIds, windows, Math.min(now, windows[0].end));
 
@@ -111,32 +126,83 @@ export function historyStart(series, requestStartMs) {
   return Number.isFinite(first) && first > requestStartMs + SECOND ? first : null;
 }
 
-// The time-of-day filter. It applies only while the chart shows strips; a filter shorter than FILTER_STEP (a drag just
-// begun, or a tap) is none.
-export const activeFilter = (filter) => (filter && filter.to - filter.from >= FILTER_STEP ? filter : null);
+// The zoom window
 
 const clamp = (value, lo, hi) => Math.min(Math.max(value, lo), hi);
-const snap = (minutes) => clamp(Math.round(minutes / FILTER_STEP) * FILTER_STEP, 0, DAY_MINUTES);
-// A filter moved to start at `from`, kept inside the day at the same length.
-const moved = (filter, from) => {
-  const length = filter.to - filter.from;
+const snap = (minutes) => clamp(Math.round(minutes / ZOOM_STEP) * ZOOM_STEP, 0, DAY_MINUTES);
+const isWhole = (zoom) => zoom.from <= 0 && zoom.to >= DAY_MINUTES;
+// A usable zoom window: inside the day and at least ZOOM_MIN long; anything else is the whole day.
+function zoomOf(zoom) {
+  const from = clamp(Math.round(zoom?.from ?? 0), 0, DAY_MINUTES);
+  const to = clamp(Math.round(zoom?.to ?? DAY_MINUTES), 0, DAY_MINUTES);
+  return to - from >= ZOOM_MIN ? { from, to } : { ...WHOLE_DAY };
+}
+// A window moved to start at `from`, kept inside the day at the same length.
+function moved(zoom, from) {
+  const length = zoom.to - zoom.from;
   const start = clamp(from, 0, DAY_MINUTES - length);
   return { from: start, to: start + length };
-};
-
-// The shown days on which an episode overlaps the filter, newest first as `windows`: each day's part of the axis, as
-// its strip draws it, so on a DST day too an episode drawn inside the filter is one it finds. An episode that crosses
-// midnight counts on each day it shows on; an ongoing one runs to now.
-export function filterDays(episode, filter, windows, now) {
-  const shown = shownSpan(episode, now);
-  const end = Math.max(shown.end, shown.start + MINUTE);
-  return windows.filter((day) => {
-    const length = day.end - day.start;
-    const from = day.start + (filter.from / DAY_MINUTES) * length;
-    const to = day.start + (filter.to / DAY_MINUTES) * length;
-    return shown.start < to && end > from;
-  });
 }
+// [from, to] grown to at least ZOOM_MIN, forwards from `from` or backwards from `to`, and kept inside the day.
+function atLeast(from, to, forward) {
+  if (to - from >= ZOOM_MIN) return { from, to };
+  const start = clamp(forward ? from : to - ZOOM_MIN, 0, DAY_MINUTES - ZOOM_MIN);
+  return { from: start, to: start + ZOOM_MIN };
+}
+
+/**
+ * A press on the zoom bar (the whole day, `width` pixels wide), `x` pixels from its left end. Within ZOOM_EDGE of an
+ * end of the window it resizes from the other end; inside a zoomed window it moves the window; anywhere else it starts a
+ * new window anchored there, which shows nothing until it is ZOOM_MIN long.
+ */
+export function zoomDrag(zoom, x, width) {
+  const current = zoomOf(zoom);
+  const minute = snap((x / width) * DAY_MINUTES);
+  const left = (current.from / DAY_MINUTES) * width;
+  const right = (current.to / DAY_MINUTES) * width;
+  if (Math.abs(x - left) <= ZOOM_EDGE) return { mode: 'edge', anchor: current.to };
+  if (Math.abs(x - right) <= ZOOM_EDGE) return { mode: 'edge', anchor: current.from };
+  if (x > left && x < right && !isWhole(current)) {
+    return { mode: 'move', offset: minute - current.from, length: current.to - current.from };
+  }
+  return { mode: 'edge', anchor: minute, fresh: true };
+}
+
+// The window as the drag reaches `x`: snapped to ZOOM_STEP, inside the day, at least ZOOM_MIN long; null while a new
+// window is still shorter than that (the window shown stays as it was).
+export function zoomDragTo(drag, x, width) {
+  const minute = snap((x / width) * DAY_MINUTES);
+  if (drag.mode === 'move') return moved({ from: 0, to: drag.length }, minute - drag.offset);
+  const from = Math.min(drag.anchor, minute);
+  const to = Math.max(drag.anchor, minute);
+  if (to - from >= ZOOM_MIN) return { from, to };
+  if (drag.fresh) return null;
+  return atLeast(from, to, minute >= drag.anchor);
+}
+
+/**
+ * The window after a key on the zoom bar (role="slider"); undefined when the key does nothing, so it keeps its usual
+ * meaning (Escape with the whole day shown closes the window). Left and Right move it 15 minutes (with Shift, the end
+ * edge, keeping ZOOM_MIN), Page Up and Page Down an hour, Home and End to either end of the day; Escape, Delete and
+ * Backspace go back to the whole day. From the whole day an arrow starts a two-hour window at noon.
+ */
+export function zoomKey(zoom, key, shift = false) {
+  const current = zoomOf(zoom);
+  const arrow = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[key];
+  if (key === 'Escape') return isWhole(current) ? undefined : { ...WHOLE_DAY };
+  if (key === 'Delete' || key === 'Backspace') return { ...WHOLE_DAY };
+  if (isWhole(current)) return arrow ? { ...ZOOM_START } : undefined;
+  if (arrow && shift) {
+    return { from: current.from, to: clamp(current.to + arrow * 15, current.from + ZOOM_MIN, DAY_MINUTES) };
+  }
+  if (arrow) return moved(current, current.from + arrow * 15);
+  if (key === 'PageUp' || key === 'PageDown') return moved(current, current.from + (key === 'PageUp' ? 60 : -60));
+  if (key === 'Home') return moved(current, 0);
+  if (key === 'End') return moved(current, DAY_MINUTES);
+  return undefined;
+}
+
+// Times of day
 
 // A time `minutes` after midnight as the user's clock shows it; both ends of the day are 12 AM.
 function dayTime(minutes, hass) {
@@ -144,115 +210,199 @@ function dayTime(minutes, hass) {
   return clockTime(new Date(minutes * MINUTE), utc);
 }
 
-// '8:30 – 10:30 PM', or '11:30 AM – 1:00 PM'.
-export const filterLabel = (filter, hass) => joinTimes(dayTime(filter.from, hass), dayTime(filter.to, hass));
+// A 12-hour time on the hour without its minutes: '5 AM'. A 24-hour time stays as it is.
+const short = (time) => time.replace(/^(\d{1,2}):00(?=\D)/, '$1');
+// Whether the clock adds a word (AM/PM) after the time.
+const hasPeriod = (time) => /\d\D+$/.test(time);
 
-// What the summary over the filtered episodes says: how many on how many days, the time without gas, and when they
-// started, as clock times of day.
-export function filterSummary(matches, { hass, now }) {
-  if (!matches.length) return { title: 'No episodes in this time', text: 'Drag a wider range, or clear the filter.' };
-  const lang = hass.locale?.language || 'en';
-  const number = new Intl.NumberFormat(lang);
-  const timeZone = displayZone(hass);
-  const days = new Set(matches.flatMap((m) => m.days.map((day) => day.start))).size;
-  const minutes = matches.reduce((sum, m) => sum + shownMinutes(m.episode, now), 0);
-  const starts = matches
-    .map((m) => ({ time: m.episode.start, minute: minuteOfDay(m.episode.start, timeZone) }))
-    .sort((a, b) => a.minute - b.minute);
-  const first = starts[0];
-  const last = starts[starts.length - 1];
-  const at = (time) => clockTime(new Date(time), hass);
-  const started =
-    first.minute === last.minute
-      ? `started at ${at(first.time)}`
-      : `started between ${at(first.time)} and ${at(last.time)}`;
+// '5 – 7 AM', '11 AM – 1:30 PM'; a window to midnight says both ends in full ('10 PM – 12 AM').
+function zoomRange(zoom, hass) {
+  const from = short(dayTime(zoom.from, hass));
+  const to = short(dayTime(zoom.to, hass));
+  return zoom.to >= DAY_MINUTES ? `${from} – ${to}` : joinTimes(from, to);
+}
+
+// The same for two moments: '6 – 9 PM'.
+const clockRange = (from, to, hass) =>
+  joinTimes(short(clockTime(new Date(from), hass)), short(clockTime(new Date(to), hass)));
+
+// An axis label: the hour as '6 AM' (noon as 'Noon'), other marks without AM/PM ('5:15'); a 24-hour clock in full.
+function axisLabel(minutes, hass) {
+  const time = dayTime(minutes, hass);
+  if (!hasPeriod(time)) return time;
+  if (minutes % 60) return time.match(/^(.*\d)\D+$/)[1];
+  return minutes === 12 * 60 ? 'Noon' : short(time);
+}
+
+// The time axis and the grid for a zoom window: marks closer together the shorter the window; the narrow layout labels
+// only every other one or so (`wide: true` are the ones it keeps).
+function axisMarks(zoom, hass) {
+  const length = zoom.to - zoom.from;
+  const [step, labelStep] =
+    length > 720 ? [180, 360] : length > 360 ? [60, 120] : length > 150 ? [30, 60] : length > 60 ? [15, 30] : [5, 15];
+  const marks = [];
+  for (let m = Math.ceil(zoom.from / step) * step; m <= zoom.to; m += step) marks.push(m);
+  const at = (m) => ((m - zoom.from) / length) * 100;
   return {
-    title: `${plural(number, matches.length, 'episode', 'episodes')} on ${plural(number, days, 'day', 'days')}`,
-    text: `${duration(minutes, lang)} without gas · ${started}`,
+    axis: marks.map((m) => {
+      const p = at(m);
+      return {
+        left: percent(p),
+        shift: p < 2 ? '0' : p > 98 ? '-100%' : '-50%',
+        label: axisLabel(m, hass),
+        wide: m % labelStep === 0,
+      };
+    }),
+    grid: marks.filter((m) => m > zoom.from && m < zoom.to).map((m) => ({ left: percent(at(m)) })),
   };
 }
 
-const minuteFormats = new Map();
-function minuteOfDay(time, timeZone) {
-  const key = timeZone || '';
-  let format = minuteFormats.get(key);
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
-    minuteFormats.set(key, format);
+// The Show menu
+
+// Each shown day's intervals as minutes of that day (in proportion to its length), with whether each still runs.
+function dayMinutes(intervals, days, now) {
+  return days.flatMap((day) => {
+    const length = day.end - day.start;
+    const minute = (time) => ((time - day.start) / length) * DAY_MINUTES;
+    return clip(intervals, day.start, day.end).map(([s, e]) => ({
+      from: minute(s),
+      to: minute(e),
+      day,
+      open: e >= now - OPEN_SLACK,
+    }));
+  });
+}
+
+// [from, to] snapped outwards to `step`, past SNAP_SLACK, and at least ZOOM_MIN long.
+function widen(from, to, step) {
+  const a = clamp(Math.floor((from + SNAP_SLACK) / step) * step, 0, DAY_MINUTES);
+  const b = clamp(Math.ceil((to - SNAP_SLACK) / step) * step, 0, DAY_MINUTES);
+  return atLeast(a, Math.max(a, b), true);
+}
+
+// Schedule windows: the same window on several days is one, with the days it was on. A schedule still running has no
+// end yet, so it joins a window of another day that starts with it.
+function scheduleWindows(schedule, days, now) {
+  const groups = [];
+  const add = ({ from, to, day }) => {
+    const group = groups.find((g) => g.from === from && g.to === to);
+    if (group) group.days.add(day);
+    else groups.push({ from, to, days: new Set([day]) });
+  };
+  const found = dayMinutes(schedule, days, now).map((x) => ({ ...x, ...widen(x.from, x.to, ZOOM_STEP) }));
+  found.filter((x) => !x.open).forEach(add);
+  for (const x of found.filter((y) => y.open)) {
+    const group = groups.find((g) => g.from === x.from && g.to >= x.to);
+    if (group) group.days.add(x.day);
+    else add(x);
   }
-  const parts = Object.fromEntries(format.formatToParts(new Date(time)).map((p) => [p.type, p.value]));
-  return (Number(parts.hour) % 24) * 60 + Number(parts.minute);
+  return groups.sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
-// The filter after a key on the slider: undefined when the key does nothing (so it keeps its usual meaning, such as
-// Escape closing the window when there is no filter), null when it clears the filter. Without a filter an arrow starts
-// one an hour long at noon. Left and right move it 15 minutes (with Shift, the end edge), Page Up and Page Down an
-// hour, Home and End to either end of the day; Escape, Delete and Backspace clear it.
-export function filterKey(filter, key, shift = false) {
-  const arrow = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[key];
-  const current = activeFilter(filter);
-  if (!current) return arrow ? { ...FILTER_START } : undefined;
-  if (['Escape', 'Delete', 'Backspace'].includes(key)) return null;
-  if (arrow && shift) {
-    return { from: current.from, to: clamp(current.to + arrow * FILTER_STEP, current.from + FILTER_STEP, DAY_MINUTES) };
+// Timer windows: the timers of the shown days, merged where they overlap (on any day), widened to the half hour.
+function timerWindows(timer, days, now) {
+  const blocks = dayMinutes(timer, days, now).sort((a, b) => a.from - b.from);
+  const merged = [];
+  for (const t of blocks) {
+    const last = merged[merged.length - 1];
+    if (last && t.from < last.to) {
+      last.to = Math.max(last.to, t.to);
+      last.days.add(t.day);
+    } else merged.push({ from: t.from, to: t.to, days: new Set([t.day]) });
   }
-  if (arrow) return moved(current, current.from + arrow * FILTER_STEP);
-  if (key === 'PageUp' || key === 'PageDown') return moved(current, current.from + (key === 'PageUp' ? 60 : -60));
-  if (key === 'Home') return moved(current, 0);
-  if (key === 'End') return moved(current, DAY_MINUTES);
-  return undefined;
-}
-
-// A drag on the strips, `x` pixels into a `width` wide axis. Near an edge of the filter it moves that edge (the other
-// stays put), inside the filter it moves the whole filter, and anywhere else it starts a new one there.
-export function filterDrag(filter, x, width) {
-  const minute = snap((x / width) * DAY_MINUTES);
-  const current = activeFilter(filter);
-  if (current) {
-    const left = (current.from / DAY_MINUTES) * width;
-    const right = (current.to / DAY_MINUTES) * width;
-    if (Math.abs(x - left) <= FILTER_EDGE) return { mode: 'edge', anchor: current.to, filter: current };
-    if (Math.abs(x - right) <= FILTER_EDGE) return { mode: 'edge', anchor: current.from, filter: current };
-    if (x > left && x < right) return { mode: 'move', offset: minute - current.from, filter: current };
+  const windows = [];
+  for (const m of merged) {
+    const w = widen(m.from, m.to, TIMER_SLOT);
+    const same = windows.find((x) => x.from === w.from && x.to === w.to);
+    if (same) m.days.forEach((d) => same.days.add(d));
+    else windows.push({ ...w, days: m.days });
   }
-  return { mode: 'new', anchor: minute, filter: { from: minute, to: minute } };
+  return windows.sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
-// The filter as the drag reaches `x`: snapped to 15 minutes, and never past either end of the day.
-export function filterDragTo(drag, x, width) {
-  const minute = snap((x / width) * DAY_MINUTES);
-  if (drag.mode === 'move') return moved(drag.filter, minute - drag.offset);
-  return { from: Math.min(drag.anchor, minute), to: Math.max(drag.anchor, minute) };
+function menuView(zoom, timeline, days, { hass, now, lang, timeZone, number }) {
+  const label = (w) => zoomRange(w, hass);
+  const one = (set) => dayLabel([...set][0], now, lang, timeZone);
+  const count = (set) => `${number.format(set.size)} days`;
+  const windows = [
+    { kind: '', swatch: 'whole', key: 'whole', label: 'Whole day', note: '24 hours', ...WHOLE_DAY },
+    ...scheduleWindows(timeline.schedule, days, now).map((w) => ({
+      kind: 'Schedule',
+      swatch: 'schedule',
+      key: `schedule-${w.from}-${w.to}`,
+      label: label(w),
+      note:
+        days.length === 1
+          ? ''
+          : w.days.size === days.length
+            ? 'every day'
+            : w.days.size === 1
+              ? one(w.days)
+              : count(w.days),
+      from: w.from,
+      to: w.to,
+    })),
+    ...timerWindows(timeline.timer, days, now).map((w) => ({
+      kind: 'Timer',
+      swatch: 'timer',
+      key: `timer-${w.from}-${w.to}`,
+      label: label(w),
+      note: w.days.size === 1 ? one(w.days) : count(w.days),
+      from: w.from,
+      to: w.to,
+    })),
+  ];
+  const chosen = windows.find((w) => w.from === zoom.from && w.to === zoom.to);
+  const options = [];
+  windows.forEach((w, i) => {
+    if (w.kind && w.kind !== windows[i - 1].kind) {
+      options.push({ head: w.kind === 'Schedule' ? 'Schedule windows' : 'Timer windows' });
+    }
+    const { key, swatch, label: text, note, from, to } = w;
+    options.push({ key, swatch, label: text, note, from, to, selected: w === chosen });
+  });
+  return chosen
+    ? { kind: chosen.kind, label: chosen.label, swatch: chosen.swatch, options }
+    : { kind: 'Custom', label: label(zoom), swatch: 'custom', options };
 }
 
-// The filter a drag leaves: none when shorter than 15 minutes, so a tap outside the filter clears it.
-export const filterDragEnd = (filter) => activeFilter(filter);
+// The zoom bar's shading: for each 15-minute bucket of the day, the share of the shown days that heated (gas or
+// electric) or waited in it, and runs of buckets a schedule covered (more than the recorder's lag, as in the menu). It
+// always shows the whole day.
+function miniView(timeline, waits, days) {
+  const buckets = DAY_MINUTES / BUCKET;
+  const share = (intervals, slack = 0) =>
+    Array.from({ length: buckets }, (_, k) => {
+      const zoom = { from: k * BUCKET, to: (k + 1) * BUCKET };
+      const hit = days.filter((day) => {
+        const { from, to } = dayPart(day, zoom);
+        return intervals.some((list) => totalMs(clip(list, from, to)) > slack);
+      }).length;
+      return days.length ? hit / days.length : 0;
+    });
+  const opacity = (s) => (0.25 + 0.75 * s).toFixed(2);
+  const left = (k) => percent((k / buckets) * 100);
+  const marks = (shares) => shares.flatMap((s, k) => (s ? [{ left: left(k), opacity: opacity(s) }] : []));
 
-// The pill over the filter: two flex spacers around it, as wide as the axis before and after the filter's middle, that
-// shrink by the same amount (each one's shrink factor times its width is the axis width), so the pill is centred on the
-// middle; near either end the spacer there stops at nothing and the other gives way, so the pill stays over the axis.
-function pillSpacers(middle) {
-  const flex = (share) => `0 ${(1 / share).toFixed(3)} ${percent(share * 100)}`;
-  return { before: flex(middle), after: flex(1 - middle) };
-}
-
-// The chart's filter: where it is and what it says, or the hint when there is none.
-function filterView(filter, matches, { hass, now }) {
-  if (!filter) return { label: null, valueText: 'No time filter', from: null, to: null };
-  const label = filterLabel(filter, hass);
-  const middle = (filter.from + filter.to) / 2 / DAY_MINUTES;
+  const schedule = [];
+  share([timeline.schedule], SNAP_SLACK * MINUTE).forEach((s, k, all) => {
+    if (!s) return;
+    const last = schedule[schedule.length - 1];
+    if (last && last.end === k && all[k - 1] === s) last.end = k + 1;
+    else schedule.push({ start: k, end: k + 1, s });
+  });
   return {
-    label,
-    valueText: `Showing episodes between ${label}`,
-    clearLabel: `Clear time filter ${label}`,
-    from: filter.from,
-    to: filter.to,
-    left: percent((filter.from / DAY_MINUTES) * 100),
-    width: percent(((filter.to - filter.from) / DAY_MINUTES) * 100),
-    pill: pillSpacers(middle),
-    summary: filterSummary(matches, { hass, now }),
+    schedule: schedule.map((r) => ({
+      left: left(r.start),
+      width: percent(((r.end - r.start) / buckets) * 100),
+      opacity: opacity(r.s),
+    })),
+    heat: marks(share([timeline.gas, timeline.electric])),
+    wait: marks(share([waits])),
   };
 }
+
+// Words
 
 function formats(hass, now) {
   const lang = hass.locale?.language || 'en';
@@ -301,61 +451,61 @@ function triesTile(episodes, number) {
   };
 }
 
-// The smallest round top at or above the busiest day.
-function scale(maxMinutes, lang) {
-  const top = SCALE_HOURS.find((h) => h * 60 >= maxMinutes) ?? SCALE_HOURS[SCALE_HOURS.length - 1];
-  const hours = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
-  return { minutes: top * 60, top: `${hours.format(top)} h`, middle: `${hours.format(top / 2)} h` };
+// The sentence beside "By day": how many of the shown days waited for gas in the zoom window, and how long on average.
+function summarySentence(rows, zoomed, f) {
+  if (!rows.length) return null;
+  const late = rows.filter((r) => r.minutes.wait > 0);
+  const inThis = zoomed ? ' in this window' : '';
+  const average = late.length ? late.reduce((sum, r) => sum + r.minutes.wait, 0) / late.length : 0;
+  if (rows.length === 1) {
+    const day = rows[0].today ? 'today' : `on ${rows[0].date}`;
+    return late.length
+      ? `Waited ${shortDuration(average, f.lang)} for gas${inThis} ${day}`
+      : `No waiting for gas${inThis} ${day}`;
+  }
+  if (!late.length) return `No waiting for gas${inThis}`;
+  const days = `${f.number.format(late.length)} of ${f.number.format(rows.length)} days`;
+  return `Waited for gas on ${days}${inThis} · ${shortDuration(average, f.lang)} on average`;
 }
 
-// Date labels under the bars: both ends, the history start when it is inside, and the middle day when there is room.
-function barAxis(days, labelOf, historyIndex) {
-  const n = days.length;
-  const centre = (i) => ((i + 0.5) / n) * 100;
-  const middles = [];
-  const fits = (i) =>
-    i > 0 &&
-    i < n - 1 &&
-    centre(i) >= AXIS_END_GAP &&
-    centre(i) <= 100 - AXIS_END_GAP &&
-    middles.every((j) => Math.abs(centre(i) - centre(j)) >= AXIS_GAP);
-  if (historyIndex !== null && fits(historyIndex)) middles.push(historyIndex);
-  const middle = Math.floor((n - 1) / 2);
-  if (fits(middle)) middles.push(middle);
-  middles.sort((a, b) => a - b);
-  return [
-    { label: labelOf(0), left: '0%', shift: '0' },
-    ...middles.map((i) => ({ label: labelOf(i), left: percent(centre(i)), shift: '-50%' })),
-    { label: labelOf(n - 1), left: '100%', shift: '-100%' },
-  ];
-}
-
-// `filter` is the time-of-day filter, or null; it applies only to strips.
+/**
+ * Everything the history window shows for a range. `zoom` is the part of the day shown (the whole day by default);
+ * the per-day figures, the summary sentence and the episode list follow it, the tiles never do. Only days with history
+ * are drawn: a window that ends at or before `historyStart` is missing.
+ */
 export function detailsView({
   episodes,
+  timeline = NO_TIMELINE,
   range: current,
   windows,
   now,
   hass,
   historyStart: since = null,
-  filter = null,
+  zoom: asked = WHOLE_DAY,
 }) {
   const f = formats(hass, now);
   const { number } = f;
+  const zoom = zoomOf(asked);
+  const zoomed = !isWhole(zoom);
   const from = parseDate(current.from);
   const to = parseDate(current.to);
-  const days = windows.length;
-  const rangeStart = windows[days - 1].start;
+  const rangeStart = windows[windows.length - 1].start;
   const rangeEnd = windows[0].end;
   const historyDay = since === null ? null : f.day(since);
   // History begins inside the range, or only after it.
   const partial = since !== null && since > rangeStart && since < rangeEnd;
   const none = since !== null && since >= rangeEnd;
   const shownFrom = partial ? Math.max(from, historyDay) : from;
+  const days = windows.filter((day) => since === null || day.end > since);
 
-  const rangeLabel = from === to ? f.date(from) : `${f.date(from)} – ${f.date(to)}`;
+  const inRange = none ? [] : episodesIn(episodes, rangeStart, rangeEnd);
+  const rows = dayRows({ episodes: inRange, timeline, days, now, hass, zoom });
+  const waits = merge(inRange.map((e) => waitSpan(e, now)));
+  const zoomText = zoomRange(zoom, hass);
+  const { axis, grid } = axisMarks(zoom, hass);
+
   const view = {
-    rangeLabel,
+    rangeLabel: from === to ? f.date(from) : `${f.date(from)} – ${f.date(to)}`,
     atToday: to === f.today,
     presets: PRESETS.map((key) => ({ key, label: PRESET_LABELS[key], pressed: key === current.preset })),
     custom: {
@@ -367,23 +517,44 @@ export function detailsView({
     },
     notice: null,
     empty: null,
-    ongoing: false,
+    ongoing: inRange.some((e) => e.outcome === 'ongoing'),
     tiles: [],
-    chart: null,
-    // The time-of-day filter, while the chart shows strips (filterView); null with bars or nothing to show.
-    filter: null,
+    summary: summarySentence(rows, zoomed, f),
+    days: rows,
+    noHistory: days.length > 0 && days.length < windows.length ? `No history before ${f.date(historyDay)}` : null,
+    scrolling: rows.length > SCROLL_DAYS,
+    scrollNote:
+      rows.length > SCROLL_DAYS
+        ? `${number.format(SCROLL_DAYS)} of ${number.format(rows.length)} days in view · scroll for older days`
+        : null,
+    zoom: {
+      from: zoom.from,
+      to: zoom.to,
+      zoomed,
+      label: zoomed ? `${zoomText} · ${shortDuration(zoom.to - zoom.from, f.lang)}` : 'Whole day',
+      short: zoomed ? zoomText : 'Whole day',
+      left: percent((zoom.from / DAY_MINUTES) * 100),
+      width: percent(((zoom.to - zoom.from) / DAY_MINUTES) * 100),
+      right: percent((zoom.to / DAY_MINUTES) * 100),
+      valueText: zoomed ? `${zoomText}, ${spokenDuration(zoom.to - zoom.from)}` : 'Whole day',
+    },
+    axis,
+    grid,
+    menu: menuView(zoom, timeline, days, { hass, now, ...f }),
+    mini: miniView(timeline, waits, days),
     episodes: [],
+    total: inRange.length,
+    listNote: 'Newest first',
+    none: null,
   };
 
   if (partial) {
     const shown = historyDay === to ? f.date(to, true) : `${f.date(historyDay, true)} – ${f.date(to, true)}`;
     view.notice = {
       title: sentence(`History starts ${f.date(historyDay)}`),
-      text: `Older days have no recorded history, so this shows ${shown} only.`,
+      text: `Home Assistant has no older history, so this shows ${shown} only.`,
     };
   }
-
-  const inRange = none ? [] : episodesIn(episodes, rangeStart, rangeEnd);
   if (none) {
     view.empty = { title: 'No history for these days', text: sentence(`History starts ${f.date(historyDay)}`) };
     return view;
@@ -397,86 +568,47 @@ export function detailsView({
     return view;
   }
 
-  view.ongoing = inRange.some((e) => e.outcome === 'ongoing');
-
-  const total = Math.max(1, minutesIn(inRange, rangeStart, rangeEnd, now));
+  const total = minutesIn(inRange, rangeStart, rangeEnd, now);
   let withoutSub;
   if (partial) withoutSub = `since ${f.date(historyDay, true)}`;
-  else if (days === 1 && to === f.today) withoutSub = 'today';
-  else withoutSub = `in ${plural(number, days, 'day', 'days')}`;
+  else if (windows.length === 1 && to === f.today) withoutSub = 'today';
+  else withoutSub = `in ${plural(number, windows.length, 'day', 'days')}`;
   const longest = inRange.reduce((a, b) => (shownMinutes(b, now) > shownMinutes(a, now) ? b : a));
   view.tiles = [
     episodesTile(inRange, number),
     triesTile(inRange, number),
-    { label: 'Without gas', value: duration(total, f.lang), sub: withoutSub },
-    { label: 'Longest', value: duration(shownMinutes(longest, now), f.lang), sub: f.when(longest.start) },
+    { label: 'Without gas', value: shortDuration(Math.max(1, total), f.lang), sub: withoutSub },
+    { label: 'Longest', value: shortDuration(shownMinutes(longest, now), f.lang), sub: f.when(longest.start) },
   ];
 
-  const missing = (day) => since !== null && day.end <= since;
-  let listed = inRange;
-  if (days <= STRIP_DAYS) {
-    // The filter fades the episodes outside it in the strips, and lists only those inside it.
-    const time = activeFilter(filter);
-    const matches = time
-      ? inRange
-          .map((episode) => ({ episode, days: filterDays(episode, time, windows, now) }))
-          .filter((m) => m.days.length)
-      : [];
-    const found = new Set(matches.map((m) => m.episode));
-    if (time) listed = matches.map((m) => m.episode);
-    view.filter = filterView(time, matches, { hass, now });
-    const dimmed = (e) => Boolean(time) && !found.has(e);
-    const rows = stripRows({ episodes: inRange, days: windows, now, hass, dimmed }).map((row, i) => {
-      const day = windows[i];
-      const tries = inRange
-        .filter((e) => e.start >= day.start && e.start < day.end)
-        .reduce((sum, e) => sum + e.tries, 0);
-      return { ...row, tries: tries ? plural(number, tries, 'try', 'tries') : '—', missing: missing(day) };
-    });
-    view.chart = { kind: 'strips', rows };
-  } else {
-    const oldestFirst = [...windows].reverse();
-    const minutes = oldestFirst.map((day) => minutesIn(inRange, day.start, day.end, now));
-    const top = scale(Math.max(...minutes), f.lang);
-    const bars = oldestFirst.map((day, i) => {
-      const label = f.when(day.start + (day.end - day.start) / 2);
-      const gone = missing(day);
-      let spoken;
-      if (gone) spoken = `${label}, no history`;
-      else if (minutes[i]) spoken = `${label}, ${spokenDuration(minutes[i])} without gas`;
-      else spoken = `${label}, no load shedding`;
+  // An episode is listed when any part of it, on any shown day, overlaps the zoom window in that day's clock.
+  const parts = days.map((day) => dayPart(day, zoom));
+  const matched = inRange.filter((e) => {
+    const [s, e2] = waitSpan(e, now);
+    return parts.some((p) => s < p.to && e2 > p.from);
+  });
+  view.episodes = matched
+    .sort((a, b) => b.start - a.start)
+    .map((e) => {
+      const date = f.when(e.start);
+      const time = timeRange(e, hass);
       return {
-        key: String(day.start),
-        height: percent(Math.min(100, (minutes[i] / top.minutes) * 100)),
-        ongoing: inRange.some((e) => e.outcome === 'ongoing' && e.start < day.end && shownSpan(e, now).end > day.start),
-        missing: gone,
-        spoken,
+        key: String(e.start),
+        when: `${date} · ${time}`,
+        date,
+        time,
+        tries: summary(e, f.lang),
+        duration: shortDuration(shownMinutes(e, now), f.lang),
+        outcome: e.outcome,
+        outcomeLabel: OUTCOME_LABELS[e.outcome],
       };
     });
-    const gone = bars.filter((b) => b.missing).length;
-    const historyIndex = partial ? Math.round((historyDay - from) / DAY) : null;
-    view.chart = {
-      kind: 'bars',
-      bars,
-      scale: { top: top.top, middle: top.middle },
-      axis: barAxis(oldestFirst, (i) => f.date(from + i * DAY, true), historyIndex),
-      noHistory: gone ? { width: percent((gone / days) * 100) } : null,
-    };
-  }
-
-  view.episodes = [...listed]
-    .sort((a, b) => b.start - a.start)
-    .map((e) => ({
-      key: String(e.start),
-      when: f.when(e.start),
-      time: timeRange(e, hass),
-      summary: summary(e, f.lang),
-      duration: duration(shownMinutes(e, now), f.lang),
-      outcome: e.outcome,
-      outcomeLabel: OUTCOME_LABELS[e.outcome],
-    }));
+  if (zoomed) view.listNote = `${number.format(matched.length)} of ${number.format(inRange.length)} · newest first`;
+  if (!matched.length) view.none = sentence(`No episodes between ${zoomText}`);
   return view;
 }
+
+// The episode window
 
 // A clock time without its trailing AM/PM (or other word): '11:02'. A 24-hour time stays as it is.
 function chipTime(time, hass) {
@@ -491,20 +623,51 @@ function triesText(episode, number) {
   return episode.outcome === 'ongoing' ? `${tries} so far · ${all}` : `${tries} · ${all}`;
 }
 
-export function episodeDetails(episode, { hass, name, ids = {}, now }) {
+// The schedule or timer interval the episode overlaps most (a timer wins a tie, as it wins over a schedule).
+function duringOf(start, end, timeline) {
+  let best = null;
+  for (const kind of ['timer', 'schedule']) {
+    for (const [s, e] of timeline[kind]) {
+      const ms = overlap(start, end, s, e);
+      if (ms > 0 && (!best || ms > best.ms)) best = { kind, start: s, end: e, ms };
+    }
+  }
+  return best;
+}
+
+export function episodeDetails(episode, { hass, name, timeline = NO_TIMELINE, now }) {
   const f = formats(hass, Number.isFinite(now) ? now : episode.end);
   const ongoing = episode.outcome === 'ongoing';
   const end = ongoing && Number.isFinite(now) ? Math.max(episode.end, now) : episode.end;
   const at = (time) => clockTime(new Date(time), hass);
+  const running = (time) => Number.isFinite(now) && time >= now - OPEN_SLACK;
   const chips = [
     ...(episode.waitStarts || []).map((t) => ({ time: chipTime(t, hass), kind: 'failed' })),
     ...(episode.litAt != null ? [{ time: chipTime(episode.litAt, hass), kind: 'lit' }] : []),
   ];
-  const params = new URLSearchParams({
-    entity_id: [ids.load_shedding, ids.burner_left, ids.burner_right].filter(Boolean).join(','),
-    start_date: new Date(episode.start - HISTORY_MARGIN).toISOString(),
-    end_date: new Date(end + HISTORY_MARGIN).toISOString(),
-  });
+
+  const found = duringOf(episode.start, Math.max(end, episode.start + MINUTE), timeline);
+  const word = found && (found.kind === 'timer' ? 'Timer' : 'Schedule');
+  const during = found && {
+    kind: found.kind,
+    text: `${word} · ${
+      running(found.end) ? `${short(at(found.start))} – now` : clockRange(found.start, found.end, hass)
+    }`,
+  };
+
+  const electric = clip(timeline.electric, episode.start, end);
+  let electricText = null;
+  if (electric.length) {
+    const first = electric[0][0];
+    const last = electric[electric.length - 1][1];
+    const until = ongoing && running(last) ? `${at(first)} – now` : joinTimes(at(first), at(last));
+    electricText = `${until} · ${shortDuration(wholeMinutes(totalMs(electric)), f.lang)}`;
+  }
+
+  const endedWith =
+    episode.outcome === 'stopped' && found && Math.abs(episode.end - found.end) <= ENDED_WITH * MINUTE
+      ? ` It stopped when the ${found.kind} ended.`
+      : '';
   return {
     title: 'Load shedding episode',
     subtitle: [name, f.when(episode.start)].filter(Boolean).join(' · '),
@@ -512,10 +675,11 @@ export function episodeDetails(episode, { hass, name, ids = {}, now }) {
     ended: ongoing ? 'Still trying' : at(episode.end),
     outcome: episode.outcome,
     outcomeLabel: OUTCOME_LABELS[episode.outcome],
-    lasted: duration(shownMinutes(episode, now), f.lang),
+    during,
+    lasted: shortDuration(shownMinutes(episode, now), f.lang),
+    electric: electricText,
     tries: triesText(episode, f.number),
     chips,
-    note: NOTE,
-    historyUrl: `/history?${params}`,
+    note: NOTE + endedWith,
   };
 }

@@ -4,14 +4,13 @@
 //
 // The history is fetched when the card first has hass and its config, when the device or the day changes, on
 // reconnect, and every 15 minutes; between fetches each hass update adds the live states (withLive). It renders again
-// once a minute while on screen (the now marker and an ongoing episode's duration), and only when the markup changed.
+// once a minute while on screen (the now line and an ongoing episode's duration), and only when the markup changed.
 //
-// The footer's History button opens the details window: a full-screen native <dialog> outside ha-card, with the
+// The footer's History button opens the history window: a full-screen native <dialog> outside ha-card, with the
 // episode window as a second <dialog> over it. The window fetches its own range (7 days when it opens) when it opens and
 // when the range changes, refreshes every 15 minutes, adds the live states while the range includes today, and drops
-// its data when it closes. While the chart shows a strip per day, a drag across the strips (or the keyboard on them)
-// sets a time-of-day filter; it lives in the window's state, so it outlasts re-renders and range changes, until the
-// chart shows bars or the window closes.
+// its data when it closes. Its zoom window (the part of the day every strip shows) is set from the Show menu or on the
+// zoom bar; it lives in the window's state, so it outlasts re-renders and range changes, until the window closes.
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -23,25 +22,26 @@ import {
   findEpisodes,
   historyRequest,
   overviewView,
+  timeline,
   toSeries,
   withLive,
 } from './shedding-history.js';
 import {
   EPISODES_SHOWN,
+  EPISODES_SHOWN_NARROW,
+  WHOLE_DAY,
   atToday,
   customRange,
   detailsRequest,
   detailsView,
   episodeDetails,
-  filterDrag,
-  filterDragEnd,
-  filterDragTo,
-  filterKey,
-  hasStrips,
   historyStart,
   presetRange,
   rangeWindows,
   shiftRange,
+  zoomDrag,
+  zoomDragTo,
+  zoomKey,
 } from './shedding-details.js';
 import { DETAILS_STYLE } from './shedding-details-styles.js';
 import { SHEDDING_STYLE } from './shedding-styles.js';
@@ -52,6 +52,10 @@ import { sheddingCard } from './templates/shedding-overview.js';
 export const CARD_TYPE = 'ezgeyser-load-shedding-card';
 export const REFRESH_MS = 15 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
+// The history window's narrow layout is under this width (the stylesheet's container query).
+const NARROW_PX = 360;
+// The keys that move through the Show menu's options.
+const MENU_KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
 
 const MESSAGES = {
   select: 'Select a geyser in the card editor.',
@@ -81,11 +85,13 @@ export const sheddingConfigForm = () => ({
   computeLabel: (field) => LABELS[field.name],
 });
 
+const sameZoom = (a, b) => a.from === b.from && a.to === b.to;
+
 export class EzGeyserLoadSheddingCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    // The windows are outside ha-card, so the card's re-renders leave them alone. The details sheet takes the first
+    // The windows are outside ha-card, so the card's re-renders leave them alone. The history sheet takes the first
     // focus, so its close button isn't highlighted on open.
     this.shadowRoot.innerHTML = String(html`
       <style>${raw(SHEDDING_STYLE + DETAILS_STYLE)}</style>
@@ -99,6 +105,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const find = (selector) => this.shadowRoot.querySelector(selector);
     this._card = find('ha-card');
     this._window = find('dialog.history');
+    this._frame = find('.frame');
     this._controls = find('.controls');
     this._content = find('.content');
     this._episodeWindow = find('dialog.episode-window');
@@ -107,7 +114,8 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._window.addEventListener('input', (e) => this._onDateInput(e));
     this._window.addEventListener('change', (e) => this._onDateInput(e));
     this._window.addEventListener('close', () => this._onWindowClose());
-    this._window.addEventListener('keydown', (e) => this._onFilterKey(e));
+    this._window.addEventListener('cancel', (e) => this._onWindowCancel(e));
+    this._window.addEventListener('keydown', (e) => this._onWindowKey(e));
     this._window.addEventListener('pointerdown', (e) => this._onDragStart(e));
     this._window.addEventListener('pointermove', (e) => this._onDragMove(e));
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -142,7 +150,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 4;
+    return 5;
   }
 
   // A whole section wide: at half a section the strips are too short for the hour labels and the episode times.
@@ -209,7 +217,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
         this._forget();
       }
     }
-    // The details window's history follows the live states too, while its range includes today.
+    // The history window's history follows the live states too, while its range includes today.
     const details = this._details;
     if (details?.series && details.live) {
       const series = withLive(details.series, this._historyIds, hass.states);
@@ -229,10 +237,18 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._update();
   }
 
-  // The load shedding flag and at least one flame sensor; the failed-ignition count is optional.
+  // The load shedding flag and at least one flame sensor; the failed-ignition count, the elements, the target, vacation
+  // and the timer are optional (a missing one leaves its layer of the strips empty).
   _usable() {
     const ids = this._historyIds;
     return Boolean(ids?.load_shedding && (ids.burner_left || ids.burner_right));
+  }
+
+  // What heated and what was planned, from a history. The history has no attributes, so the target's unit comes from
+  // its state now.
+  _timeline(series, now) {
+    const unit = this._hass.states?.[this._historyIds.target]?.attributes?.unit_of_measurement;
+    return timeline(series, now, unit);
   }
 
   _fetch() {
@@ -322,8 +338,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!this._config || !this._hass) return;
     const hass = this._hass;
     const config = this._config;
-    const dark = config.theme === 'dark' || (config.theme !== 'light' && Boolean(hass.themes?.darkMode));
-    this.toggleAttribute('dark', dark);
+    // On auto the card takes its page, surface, line and text colours from the Home Assistant theme (the stylesheet).
+    const auto = config.theme !== 'light' && config.theme !== 'dark';
+    this.toggleAttribute('dark', config.theme === 'dark' || (auto && Boolean(hass.themes?.darkMode)));
+    this.toggleAttribute('auto', auto);
 
     const now = Date.now();
     const state = this._state();
@@ -350,7 +368,13 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       const days = dayWindows(now, zone);
       // A new day (or a new time zone) needs the history of a different window.
       if (days[0].start !== this._fetchedDay) this._fetch();
-      const view = overviewView({ episodes: findEpisodes(this._series, now), days, now, hass });
+      const view = overviewView({
+        episodes: findEpisodes(this._series, now),
+        timeline: this._timeline(this._series, now),
+        days,
+        now,
+        hass,
+      });
       if (!view.rows.some((row) => row.key === this._open)) this._open = null;
       model = { ...model, message: null, rows: view.rows, total: view.total, open: this._open, days: DAYS_SHOWN };
     }
@@ -367,7 +391,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   // Actions
 
-  // One day open at a time; tapping the open day closes it. History opens the details window.
+  // One day open at a time; tapping the open day closes it. History opens the history window.
   _onClick(e) {
     if (e.target.closest?.('[data-action="history"]')) return this._openWindow();
     const button = e.target.closest?.('[data-day]');
@@ -377,11 +401,11 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._update();
   }
 
-  // The details window
+  // The history window
 
-  // Opens on the last 7 days. `range` is what it shows; `series` its history, null until the first reply; `draft` the
-  // custom panel's dates while it is open; `episode` the key of the episode whose window is open; `filter` the
-  // time-of-day filter ({ from, to } in minutes after midnight), or null.
+  // Opens on the last 7 days and the whole day. `range` is what it shows; `series` its history, null until the first
+  // reply; `draft` the custom panel's dates while it is open; `episode` the key of the episode whose window is open;
+  // `zoom` the zoom window ({ from, to } in minutes after midnight); `menuOpen` whether the Show menu is open.
   _openWindow() {
     if (!this._hass || !this._usable()) return;
     const range = presetRange('week', Date.now(), displayZone(this._hass));
@@ -393,7 +417,8 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       showAll: false,
       draft: null,
       episode: null,
-      filter: null,
+      zoom: { ...WHOLE_DAY },
+      menuOpen: false,
     };
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
     this._windowSignature = null;
@@ -402,14 +427,12 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!this._window.open) this._window.showModal();
   }
 
-  // Shows another range: a new fetch, with the loading state until its reply. The time-of-day filter stays while the
-  // chart shows strips, and goes with bars.
+  // Shows another range: a new fetch, with the loading state until its reply. The zoom window stays.
   _showRange(range) {
     const details = this._details;
     if (!details) return;
     const same = ['preset', 'from', 'to'].every((key) => range[key] === details.range[key]);
     details.draft = null;
-    if (!hasStrips(range)) this._endDrag(null);
     if (!same) {
       Object.assign(details, { range, series: null, failed: false, showAll: false });
       details.version++;
@@ -485,7 +508,8 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       details.showAll,
       details.draft !== null,
       details.episode,
-      details.filter,
+      details.zoom,
+      details.menuOpen,
       name,
       hass.locale,
       zone,
@@ -494,18 +518,23 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._windowSignature = signature;
 
     const episodes = details.series ? findEpisodes(details.series, now) : [];
+    const plan = details.series ? this._timeline(details.series, now) : undefined;
     const view = detailsView({
       episodes,
+      timeline: plan,
       range: details.range,
       windows: details.windows,
       now,
       hass,
       historyStart: details.since ?? null,
-      ids: this._historyIds,
-      filter: details.filter,
+      zoom: details.zoom,
     });
     this._write('_controls', '_controlsHtml', detailsControls({ name, view, draft: details.draft }));
-    this._write('_content', '_contentHtml', detailsContent({ state, view, showAll: details.showAll }));
+    this._write(
+      '_content',
+      '_contentHtml',
+      detailsContent({ state, view, showAll: details.showAll, menuOpen: details.menuOpen }),
+    );
 
     if (details.episode === null) return;
     const episode = episodes.find((e) => String(e.start) === details.episode);
@@ -513,18 +542,24 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       this._episodeWindow.close();
       return;
     }
-    const content = String(episodeWindow(episodeDetails(episode, { hass, name, ids: this._historyIds, now })));
-    this._episodeFound = episode;
+    const content = String(episodeWindow(episodeDetails(episode, { hass, name, timeline: plan, now })));
     if (content !== this._episodeHtml) {
       this._episodeHtml = content;
       this._episodeWindow.innerHTML = content;
     }
   }
 
-  // Writes one part of the window when its markup changed, keeping keyboard focus on the same control (the time-of-day
-  // slider through a drag, too). When that control is gone or disabled, focus moves to its neighbour: the previous
-  // arrow for a disabled next one, the first newly shown episode for "Show all", the Custom preset for the closed
-  // panel's buttons, and the slider for the filter's chip.
+  // Whether the history window shows its narrow layout (as the stylesheet's container query on .frame decides).
+  _narrow() {
+    const width = this._frame?.clientWidth;
+    return Number.isFinite(width) && width > 0 && width < NARROW_PX;
+  }
+
+  // Writes one part of the window when its markup changed, keeping keyboard focus on the same control (the zoom bar
+  // through a drag, too) and the day list where it was scrolled to. When the focused control is gone or disabled, focus
+  // moves to its neighbour: the previous arrow for a disabled next one, the first newly shown episode for "Show all",
+  // the Custom preset for the closed panel's buttons, the zoom bar for the zoom chip, and the Show control for a gone
+  // option of its menu.
   _write(element, cache, markup) {
     const text = String(markup);
     if (text === this[cache]) return;
@@ -532,7 +567,12 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const region = this[element];
     const active = this.shadowRoot.activeElement;
     const key = active && region.contains?.(active) ? active.dataset?.key : null;
+    const scrolled = region.querySelector?.('.day-list')?.scrollTop;
     region.innerHTML = text;
+    if (scrolled) {
+      const list = region.querySelector('.day-list');
+      if (list) list.scrollTop = scrolled;
+    }
     if (!key) return;
     let target = region.querySelector(`[data-key="${key}"]`);
     if (!target || target.disabled) {
@@ -540,12 +580,14 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
         'shift-next': 'shift-prev',
         'custom-show': 'preset-custom',
         'custom-cancel': 'preset-custom',
-        'clear-filter': 'time-filter',
+        'clear-zoom': 'zoom-bar',
       };
-      target =
-        key === 'show-all'
-          ? region.querySelectorAll?.('[data-episode]')?.[EPISODES_SHOWN]
-          : next[key] && region.querySelector(`[data-key="${next[key]}"]`);
+      if (key === 'show-all') {
+        target = region.querySelectorAll?.('[data-episode]')?.[this._narrow() ? EPISODES_SHOWN_NARROW : EPISODES_SHOWN];
+      } else {
+        const neighbour = key.startsWith('option-') ? 'menu' : next[key];
+        target = neighbour && region.querySelector(`[data-key="${neighbour}"]`);
+      }
     }
     target?.focus?.({ preventScroll: true });
   }
@@ -556,6 +598,14 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const hit = (selector) => e.target.closest?.(selector);
     const now = Date.now();
     const zone = displayZone(this._hass);
+    if (hit('[data-menu]')) return this._toggleMenu();
+    const option = hit('[data-option]');
+    if (option) return this._pickWindow({ from: Number(option.dataset.from), to: Number(option.dataset.to) });
+    // A click anywhere outside the Show control closes its menu, and then does what it does.
+    if (details.menuOpen && !hit('[data-select]')) {
+      details.menuOpen = false;
+      this._renderWindow();
+    }
     if (hit('[data-close]')) return this._window.close();
     const preset = hit('[data-preset]');
     if (preset) {
@@ -581,7 +631,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       details.showAll = true;
       return this._renderWindow();
     }
-    if (hit('[data-clear-filter]')) return this._setFilter(null);
+    if (hit('[data-clear-zoom]')) return this._setZoom({ ...WHOLE_DAY });
     const row = hit('[data-episode]');
     if (row) this._openEpisode(row.dataset.episode);
   }
@@ -600,6 +650,13 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._card.querySelector('[data-action="history"]')?.focus?.({ preventScroll: true });
   }
 
+  // Escape closes an open Show menu, not the window.
+  _onWindowCancel(e) {
+    if (!this._details?.menuOpen) return;
+    e.preventDefault();
+    this._closeMenu();
+  }
+
   _dropWindow() {
     this._details = null;
     this._drag = null;
@@ -616,64 +673,99 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     else if (this._details) this._dropWindow();
   }
 
-  // The time-of-day filter
-
-  // Shows the window with another filter (null for none), when it changed.
-  _setFilter(filter) {
+  // The keys of the Show menu (Escape closes it, the arrows move through its options) and of the zoom bar (zoomKey). A
+  // key they leave alone keeps its usual meaning, so Escape closes the window.
+  _onWindowKey(e) {
     const details = this._details;
-    if (!details || (filter?.from === details.filter?.from && filter?.to === details.filter?.to)) return;
-    details.filter = filter;
+    if (!details) return;
+    if (details.menuOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        return this._closeMenu();
+      }
+      const option = e.target?.closest?.('[data-option]');
+      if (option && MENU_KEYS.includes(e.key)) {
+        e.preventDefault();
+        const options = [...(this._content.querySelectorAll?.('[data-option]') || [])];
+        const at = options.findIndex((o) => o.dataset?.option === option.dataset.option);
+        const index = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[e.key];
+        options[Math.min(Math.max(index, 0), options.length - 1)]?.focus?.();
+        return;
+      }
+    }
+    if (!e.target?.closest?.('[data-zoom-bar]')) return;
+    const zoom = zoomKey(details.zoom, e.key, e.shiftKey);
+    if (zoom === undefined) return;
+    e.preventDefault();
+    this._setZoom(zoom);
+  }
+
+  // The Show menu
+
+  // Opening it puts focus on the chosen option, as a listbox does.
+  _toggleMenu() {
+    const details = this._details;
+    details.menuOpen = !details.menuOpen;
+    this._renderWindow();
+    if (details.menuOpen) this._content.querySelector('[data-option][aria-selected="true"]')?.focus?.();
+  }
+
+  // Closes it, with focus back on the Show control.
+  _closeMenu() {
+    this._details.menuOpen = false;
+    this._renderWindow();
+    this._content.querySelector('[data-key="menu"]')?.focus?.({ preventScroll: true });
+  }
+
+  _pickWindow(zoom) {
+    this._details.zoom = Number.isFinite(zoom.from) && Number.isFinite(zoom.to) ? zoom : { ...WHOLE_DAY };
+    this._closeMenu();
+  }
+
+  // The zoom window
+
+  // Shows the window with another zoom window, when it changed.
+  _setZoom(zoom) {
+    const details = this._details;
+    if (!details || sameZoom(zoom, details.zoom)) return;
+    details.zoom = { from: zoom.from, to: zoom.to };
     this._renderWindow();
   }
 
-  // The keys of the slider over the strips (filterKey); a key it leaves alone keeps its usual meaning.
-  _onFilterKey(e) {
-    if (!this._details || !e.target?.closest?.('[data-time-filter]')) return;
-    const filter = filterKey(this._details.filter, e.key, e.shiftKey);
-    if (filter === undefined) return;
-    e.preventDefault();
-    this._endDrag(filter);
-  }
-
-  // A drag across the strips. Each change of the filter writes the content again, the slider with it, so the window
-  // itself (which stays) captures the pointer, and each move measures the slider as it is then. Focus goes to the
-  // slider, and the writes keep it there.
+  // A drag on the zoom bar. Each change of the zoom writes the content again, the bar with it, so the window itself
+  // (which stays) captures the pointer, and each move measures the bar as it is then. Focus goes to the bar, and the
+  // writes keep it there. Nothing changes on the press itself: a new window shows once it is 30 minutes long.
   _onDragStart(e) {
-    const area = e.target?.closest?.('[data-time-filter]');
-    if (!area || !this._details || e.button > 0) return;
+    const bar = e.target?.closest?.('[data-zoom-bar]');
+    if (!bar || !this._details || e.button > 0) return;
     e.preventDefault();
-    area.focus?.({ preventScroll: true });
-    const box = area.getBoundingClientRect();
-    const drag = filterDrag(this._details.filter, e.clientX - box.left, box.width);
-    this._drag = { ...drag, pointer: e.pointerId };
+    bar.focus?.({ preventScroll: true });
+    const box = bar.getBoundingClientRect();
+    if (!(box.width > 0)) return;
+    this._drag = { state: zoomDrag(this._details.zoom, e.clientX - box.left, box.width), pointer: e.pointerId };
     try {
       this._window.setPointerCapture(e.pointerId);
     } catch {
       // A pointer that is already gone: the drag ends with its pointerup, if any.
     }
-    this._setFilter(drag.filter);
   }
 
   _onDragMove(e) {
     const drag = this._drag;
     if (!drag || e.pointerId !== drag.pointer) return;
-    const area = this._content.querySelector('[data-time-filter]');
-    if (!area) return;
-    const box = area.getBoundingClientRect();
-    if (box.width > 0) this._setFilter(filterDragTo(drag, e.clientX - box.left, box.width));
+    const bar = this._content.querySelector('[data-zoom-bar]');
+    if (!bar) return;
+    const box = bar.getBoundingClientRect();
+    if (!(box.width > 0)) return;
+    const zoom = zoomDragTo(drag.state, e.clientX - box.left, box.width);
+    if (zoom) this._setZoom(zoom);
   }
 
-  // A drag ends on release (or when the pointer is lost); under 15 minutes it leaves no filter.
+  // A drag ends on release, or when the pointer is lost.
   _onDragEnd(e) {
     if (!this._drag || e.pointerId !== this._drag.pointer) return;
     if (this._window.hasPointerCapture?.(e.pointerId)) this._window.releasePointerCapture(e.pointerId);
-    this._endDrag(filterDragEnd(this._details?.filter));
-  }
-
-  // Ends any drag, and shows `filter`.
-  _endDrag(filter) {
     this._drag = null;
-    this._setFilter(filter);
   }
 
   // The episode window
@@ -687,31 +779,12 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   _onEpisodeClick(e) {
     // A click on the dialog itself, outside the sheet, is the backdrop.
-    if (e.target === this._episodeWindow || e.target.closest?.('[data-close-episode]')) {
-      return this._episodeWindow.close();
-    }
-    if (e.target.closest?.('[data-episode-history]')) this._openEpisodeHistory();
-  }
-
-  // Home Assistant's History page for the episode's load shedding and burner entities, ±15 minutes; both windows close.
-  _openEpisodeHistory() {
-    const episode = this._episodeFound;
-    if (!episode || !this._details) return;
-    const { historyUrl } = episodeDetails(episode, {
-      hass: this._hass,
-      name: this._name(),
-      ids: this._historyIds,
-      now: Date.now(),
-    });
-    this._closeWindow();
-    window.history.pushState(null, '', historyUrl);
-    window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+    if (e.target === this._episodeWindow || e.target.closest?.('[data-close-episode]')) this._episodeWindow.close();
   }
 
   _onEpisodeClose() {
     if (this._episodeWindow.open) return;
     const key = this._details?.episode;
-    this._episodeFound = null;
     this._episodeHtml = null;
     this._episodeWindow.innerHTML = '';
     if (!this._details) return;

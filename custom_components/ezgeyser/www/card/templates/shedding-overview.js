@@ -1,6 +1,7 @@
 // The gas load shedding card's markup. `model` comes from the card (shedding-card.js): the header, then either a
-// message (loading, history unavailable, missing entities) or the day rows from overviewView() and the footer with the
-// History button, which opens the details window (shedding-details.js). The details reuse the strip and the icons.
+// message (loading, history unavailable, missing entities) or the day rows of overviewView() (each a day line over its
+// strip, and the day's episodes when open), the axis, the legend and the footer with the History button, which opens the
+// history window (shedding-details.js). The history window reuses the strip and the icons.
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 
@@ -12,6 +13,9 @@ export const OUTCOME_ICONS = { lit: HEAT_GLYPHS.gas, stopped: PATHS.flameOff, on
 export const svg = (path, className, width = 2) => html`
   <svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}"
        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+export const outcomeLabel = (e) =>
+  html`<span class="outcome ${e.outcome}">${svg(OUTCOME_ICONS[e.outcome], 'outcome-icon', 2.2)}${e.outcomeLabel}</span>`;
 
 // The id of a day's episode list, which its button controls.
 export const panelId = (key) => `episodes-${key}`;
@@ -31,22 +35,24 @@ const header = ({ name, shedding }) => html`
     ${shedding && BADGE}
   </div>`;
 
-export const strip = (row) => html`
+const bar = (kind) => (b) => html`<span class="${kind}" style="left: ${b.left}; width: ${b.width}"></span>`;
+
+// A day strip, back to front, from a row of dayRows(); `grid` is where its grid lines go. Screen readers hear the row's
+// words instead.
+export const strip = (row, grid) => html`
   <span class="strip" aria-hidden="true">
-    <span class="track">
-      <span class="grid" style="left: 25%"></span>
-      <span class="grid" style="left: 50%"></span>
-      <span class="grid" style="left: 75%"></span>
-      ${row.now && html`<span class="future" style="width: ${row.now.futureWidth}"></span>`}
-      ${row.bands.map(
-        (band) => html`
-          <span class="band${band.ongoing ? ' ongoing' : ''}${band.dim ? ' dim' : ''}"
-                style="left: ${band.left}; width: ${band.width}"></span>`,
-      )}
-    </span>
-    ${row.dots.map((dot) => html`<span class="dot${dot.dim ? ' dim' : ''}" style="left: ${dot.left}"></span>`)}
+    ${row.bands.map((b) => html`<span class="band ${b.kind}" style="left: ${b.left}; width: ${b.width}"></span>`)}
+    ${grid.map((g) => html`<span class="grid" style="left: ${g.left}"></span>`)}
+    ${row.wait.map(bar('wait'))}
+    ${row.ticks.map((t) => html`<span class="tick" style="left: ${t.left}"></span>`)}
+    ${row.gas.map(bar('gas'))}
+    ${row.electric.map(bar('electric'))}
+    ${row.veil && html`<span class="veil" style="left: ${row.veil.left}; width: ${row.veil.width}"></span>`}
     ${row.now && html`<span class="now" style="left: ${row.now.left}"></span>`}
   </span>`;
+
+// The card always shows the whole day: grid lines at 6 AM, noon and 6 PM.
+const CARD_GRID = [{ left: '25%' }, { left: '50%' }, { left: '75%' }];
 
 const episode = (e) => html`
   <div class="episode">
@@ -56,7 +62,7 @@ const episode = (e) => html`
     </div>
     <div class="episode-side">
       <div class="duration">${e.duration}</div>
-      <span class="outcome ${e.outcome}">${svg(OUTCOME_ICONS[e.outcome], 'outcome-icon', 2.2)}${e.outcomeLabel}</span>
+      ${outcomeLabel(e)}
     </div>
   </div>`;
 
@@ -65,9 +71,12 @@ const day = (row, open) => html`
   <div class="day">
     <button type="button" class="day-button" data-day="${row.key}" aria-expanded="${open ? 'true' : 'false'}"
             aria-controls="${panelId(row.key)}" aria-label="${row.spoken}">
-      <span class="day-label${row.today ? ' today' : ''}">${row.label}</span>
-      ${strip(row)}
-      ${svg(open ? CHEVRON_UP : CHEVRON_DOWN, 'chevron')}
+      <span class="day-line">
+        <span class="day-label${row.today ? ' today' : ''}">${row.label}</span>
+        <span class="day-waited">${row.waited}</span>
+        ${svg(open ? CHEVRON_UP : CHEVRON_DOWN, 'chevron')}
+      </span>
+      ${strip(row, CARD_GRID)}
     </button>
     <div class="episodes" id="${panelId(row.key)}"${open ? '' : html` hidden`}>
       ${row.episodes.length ? row.episodes.map(episode) : html`<div class="empty">No load shedding this day</div>`}
@@ -76,15 +85,23 @@ const day = (row, open) => html`
 
 const AXIS = html`
   <div class="axis" aria-hidden="true">
-    <span class="axis-start"></span>
-    <div class="axis-labels">
-      <span style="left: 0">12 AM</span>
-      <span class="minor" style="left: 25%">6 AM</span>
-      <span style="left: 50%">Noon</span>
-      <span class="minor" style="left: 75%">6 PM</span>
-      <span style="left: 100%">12 AM</span>
-    </div>
-    <span class="axis-end"></span>
+    <span class="axis-start" style="left: 0">12 AM</span>
+    <span class="minor" style="left: 25%">6 AM</span>
+    <span style="left: 50%">Noon</span>
+    <span class="minor" style="left: 75%">6 PM</span>
+    <span class="axis-end" style="left: 100%">12 AM</span>
+  </div>`;
+
+// The waiting swatch draws three try lines on its bar.
+export const WAITING_SWATCH = html`<span class="swatch waiting"><span></span><span></span><span></span></span>`;
+
+const LEGEND = html`
+  <div class="legend">
+    <span class="key"><span class="swatch schedule"></span>Schedule</span>
+    <span class="key"><span class="swatch timer"></span>Timer</span>
+    <span class="key"><span class="swatch gas"></span>Gas</span>
+    <span class="key"><span class="swatch electric"></span>Electric</span>
+    <span class="key">${WAITING_SWATCH}Waiting · a line per failed try</span>
   </div>`;
 
 const footer = ({ total, days }) => html`
@@ -104,6 +121,7 @@ export function sheddingCard(model) {
     <div class="days">
       ${model.rows.map((row) => day(row, row.key === model.open))}
       ${AXIS}
+      ${LEGEND}
     </div>
     ${footer(model)}`;
 }

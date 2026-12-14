@@ -1,15 +1,26 @@
 // Gas load shedding over the last few days, for the load shedding card: Home Assistant's recorded history of the
-// load-shedding, failed-ignition and flame entities, turned into episodes (one unbroken stretch of 10-minute waits) and
-// into what the card shows for each day. Everything is worked out in the browser; the integration adds no entity.
+// geyser's load-shedding, failed-ignition, flame, element, target, vacation and timer entities, turned into episodes (one
+// unbroken stretch of 10-minute waits), into what heated and what was planned (timeline), and into a strip per day.
+// Everything is worked out in the browser; the integration adds no entity.
 import { clockTime, displayZone } from './schedule.js';
-import { duration } from './load-shedding.js';
 
 export const DAYS_SHOWN = 3;
-export const HISTORY_KEYS = ['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right'];
+export const HISTORY_KEYS = [
+  'load_shedding',
+  'failed_ignitions',
+  'burner_left',
+  'burner_right',
+  'element_1',
+  'element_2',
+  'target',
+  'vacation',
+  'timer',
+];
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
+const DAY_MINUTES = 24 * 60;
 // History starts this long before the oldest midnight, so a stretch already running then is seen from its start.
 const LOOKBACK = 6 * HOUR;
 // A failed retry starts the next wait within seconds; a longer gap, or a flame in it, starts a new episode.
@@ -18,8 +29,13 @@ const JOIN_GAP = 120 * SECOND;
 const LIT_WITHIN = 60 * SECOND;
 // The failure counter and the wait flag update from the same poll, but not in the same instant.
 const COUNT_SLACK = 5 * SECOND;
-// The narrowest band, so a single 10-minute wait stays visible on a day-wide strip.
-const MIN_BAND = 14 * MINUTE;
+// The narrowest bar, in % of the strip, so a short stretch stays visible when zoomed out.
+const MIN_WIDTH = 0.35;
+// The firmware's effective target: at or below 0 there is no heat demand; 0.01 is its two-decimal step.
+const MIN_TARGET = 0.01;
+
+export const WHOLE_DAY = { from: 0, to: DAY_MINUTES };
+export const NO_TIMELINE = { gas: [], electric: [], schedule: [], timer: [] };
 
 const dayFormats = new Map();
 
@@ -262,68 +278,224 @@ export function dayLabel(day, now, lang, timeZone) {
   )}`;
 }
 
-// One strip per day, newest first (as `days`), for the episodes already inside the days. `dimmed(episode)`, when given,
-// says which episodes the strips fade (the details window's time-of-day filter).
-export function stripRows({ episodes, days, now, hass, dimmed = () => false }) {
+// Intervals: [start, end] pairs in milliseconds.
+
+// Sorted, with overlapping and touching intervals joined, and empty ones dropped.
+export function merge(intervals) {
+  const sorted = intervals.filter(([s, e]) => e > s).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [s, e] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+// The parts of the intervals inside [from, to).
+export const clip = (intervals, from, to) =>
+  intervals.map(([s, e]) => [Math.max(s, from), Math.min(e, to)]).filter(([s, e]) => e > s);
+
+// The parts of the intervals outside every cut.
+export const minus = (intervals, cuts) =>
+  cuts.reduce(
+    (rest, [a, b]) =>
+      rest.flatMap(([s, e]) =>
+        [
+          [s, Math.min(e, a)],
+          [Math.max(s, b), e],
+        ].filter(([x, y]) => y > x),
+      ),
+    intervals,
+  );
+
+export const totalMs = (intervals) => intervals.reduce((sum, [s, e]) => sum + e - s, 0);
+
+// The stretches where `wanted(state)` holds. Any other state (off, unknown, unavailable, not a number) ends one; one
+// still running at the end of the history runs to now.
+function stretches(points = [], wanted, now) {
+  const found = [];
+  let start = null;
+  for (const p of points) {
+    const on = wanted(p.s);
+    if (on && start === null) start = p.t;
+    else if (!on && start !== null) {
+      found.push([start, p.t]);
+      start = null;
+    }
+  }
+  if (start !== null) found.push([start, Math.max(now, start)]);
+  return found;
+}
+
+const toNumber = (state) => (state === '' || state === null || state === undefined ? NaN : Number(state));
+const isOn = (state) => state === 'on';
+const timerRuns = (state) => toNumber(state) > 0;
+
+// The firmware's effective target in °C, from a state in the sensor's unit (Home Assistant may show °F or K).
+function targetCelsius(state, unit) {
+  const n = toNumber(state);
+  if (unit === '°F') return ((n - 32) * 5) / 9;
+  if (unit === 'K') return n - 273.15;
+  return n;
+}
+
+// When a schedule wanted heat: the effective target says there is demand, vacation does not hold it back, and no timer
+// runs (a running timer sets the target itself, and wins over a schedule).
+function scheduleStretches(series, now, unit) {
+  const points = ['target', 'vacation', 'timer']
+    .flatMap((key) => (series[key] || []).map((p) => ({ ...p, key })))
+    .sort((a, b) => a.t - b.t);
+  const state = {};
+  const changes = points.map((p) => {
+    state[p.key] = p.s;
+    const wanted =
+      targetCelsius(state.target, unit) >= MIN_TARGET && state.vacation !== 'on' && !timerRuns(state.timer);
+    return { s: wanted, t: p.t };
+  });
+  return stretches(changes, Boolean, now);
+}
+
+/**
+ * What heated and what was planned, from the history series by card key: gas while either burner is on, electric
+ * while either element is on, a timer while its minutes left are above 0, and a schedule as scheduleStretches says.
+ * A missing entity leaves its layer empty.
+ *
+ * @param unit  the target sensor's unit of measurement (the history has no attributes); °C when not given
+ * @returns     { gas, electric, schedule, timer }: merged, sorted intervals in milliseconds
+ */
+export function timeline(series, now, unit) {
+  const either = (a, b) => merge([...stretches(series[a], isOn, now), ...stretches(series[b], isOn, now)]);
+  return {
+    gas: either('burner_left', 'burner_right'),
+    electric: either('element_1', 'element_2'),
+    schedule: merge(scheduleStretches(series, now, unit)),
+    timer: merge(stretches(series.timer, timerRuns, now)),
+  };
+}
+
+// Whole minutes in a span of milliseconds: at least 1 when there is any.
+export const wholeMinutes = (ms) => (ms > 0 ? Math.max(1, Math.round(ms / MINUTE)) : 0);
+
+// A duration as the design writes it: '40 min', '1 h', '1 h 5 m'. Whole minutes, at least 1 when above 0.
+export function shortDuration(minutes, lang) {
+  const total = minutes > 0 ? Math.max(1, Math.round(minutes)) : 0;
+  const format = new Intl.NumberFormat(lang);
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (!hours) return `${format.format(rest)} min`;
+  return rest ? `${format.format(hours)} h ${format.format(rest)} m` : `${format.format(hours)} h`;
+}
+
+// The part of `day` a zoom window ({ from, to } in minutes after midnight) shows. The minutes map onto the day in
+// proportion to its length, so on a DST day the window still covers the same share of the strip.
+export function dayPart(day, zoom = WHOLE_DAY) {
+  const length = day.end - day.start;
+  return {
+    from: day.start + (zoom.from / DAY_MINUTES) * length,
+    to: day.start + (zoom.to / DAY_MINUTES) * length,
+  };
+}
+
+// An episode's wait as the strips draw it: its shown span, at least a minute long, so a short one is still found.
+export function waitSpan(episode, now) {
+  const span = shownSpan(episode, now);
+  return [span.start, Math.max(span.end, span.start + MINUTE)];
+}
+
+// A day's date: 'Today', or 'Mon, Dec 7' in `lang`.
+export function dayDate(day, now, lang, timeZone) {
+  if (now >= day.start && now < day.end) return 'Today';
+  const date = new Date(day.start + (day.end - day.start) / 2);
+  return date.toLocaleDateString(lang, { weekday: 'short', month: 'short', day: 'numeric', timeZone });
+}
+
+function episodeRow(episode, hass, now) {
+  const lang = hass.locale?.language || 'en';
+  return {
+    key: String(episode.start),
+    range: timeRange(episode, hass),
+    summary: summary(episode, lang),
+    duration: shortDuration(shownMinutes(episode, now), lang),
+    outcome: episode.outcome,
+    outcomeLabel: OUTCOME_LABELS[episode.outcome],
+  };
+}
+
+/**
+ * One strip per day, newest first (as `days`), drawn for the zoom window: positions are percent strings of the window,
+ * and every layer is cut to it. Back to front: schedule and timer bands (a timer wins over a schedule), the wait with a
+ * tick per failed try, gas, electric, and today's veil over the future with a line at now.
+ */
+export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, hass, zoom = WHOLE_DAY }) {
   const lang = hass.locale?.language || 'en';
   const timeZone = displayZone(hass);
+  if (!days.length) return [];
   const oldest = days[days.length - 1];
+  // Only episodes inside the shown days; one that ended before the oldest midnight is not shown at all.
+  const shown = episodesIn(episodes, oldest.start, days[0].end);
+  const waits = merge(shown.map((e) => waitSpan(e, now)));
+  const tries = shown.flatMap((e) => e.waitStarts ?? [e.start]);
+  const schedule = minus(plan.schedule, plan.timer);
+
   return days.map((day) => {
-    const length = day.end - day.start;
-    const at = (time) => ((time - day.start) / length) * 100;
+    const { from, to } = dayPart(day, zoom);
+    const at = (time) => ((time - from) / (to - from)) * 100;
+    const place = ([s, e]) => {
+      const width = Math.max(at(e) - at(s), MIN_WIDTH);
+      return { left: percent(Math.max(0, Math.min(at(s), 100 - width))), width: percent(width) };
+    };
+    const inside = (intervals) => clip(intervals, from, to);
     const today = now >= day.start && now < day.end;
     const label = dayLabel(day, now, lang, timeZone);
 
-    const here = episodesIn(episodes, day.start, day.end);
-    const bands = here.map((e) => {
-      const left = at(Math.max(e.start, day.start));
-      const width = Math.max(at(Math.min(e.end, day.end)) - left, (MIN_BAND / length) * 100);
-      const band = {
-        left: percent(left),
-        width: percent(Math.min(width, 100 - left)),
-        ongoing: e.outcome === 'ongoing',
-      };
-      return dimmed(e) ? { ...band, dim: true } : band;
-    });
-    const dots = here
-      .filter((e) => e.outcome === 'lit' && e.end >= day.start && e.end < day.end)
-      .map((e) => (dimmed(e) ? { left: percent(at(e.end)), dim: true } : { left: percent(at(e.end)) }));
-    const nowAt = at(now);
+    const wait = inside(waits);
+    const gas = inside(plan.gas);
+    const electric = inside(plan.electric);
+    const minutes = {
+      wait: wholeMinutes(totalMs(wait)),
+      gas: wholeMinutes(totalMs(gas)),
+      electric: wholeMinutes(totalMs(electric)),
+    };
+    const spoken = (m) => (m ? spokenDuration(m) : 'none');
 
-    const listed = episodes
+    const listed = shown
       .filter((e) => (day === oldest ? e.start < day.end : e.start >= day.start && e.start < day.end))
       .sort((a, b) => b.start - a.start)
-      .map((e) => ({
-        range: timeRange(e, hass),
-        summary: summary(e, lang),
-        duration: duration(shownMinutes(e, now), lang),
-        outcome: e.outcome,
-        outcomeLabel: OUTCOME_LABELS[e.outcome],
-      }));
+      .map((e) => episodeRow(e, hass, now));
 
-    const minutes = minutesIn(here, day.start, day.end, now);
-    const count = `${here.length} load shedding episode${here.length === 1 ? '' : 's'}`;
     return {
       key: String(day.start),
       label,
+      date: dayDate(day, now, lang, timeZone),
       today,
-      bands,
-      dots,
-      now: today ? { left: percent(nowAt), futureWidth: percent(100 - nowAt) } : null,
+      bands: [
+        ...inside(schedule).map((x) => ({ ...place(x), kind: 'schedule' })),
+        ...inside(plan.timer).map((x) => ({ ...place(x), kind: 'timer' })),
+      ],
+      wait: wait.map(place),
+      ticks: tries.filter((t) => t >= from && t < to).map((t) => ({ left: percent(at(t)) })),
+      gas: gas.map(place),
+      electric: electric.map(place),
+      veil: today && now < to ? place([Math.max(now, from), to]) : null,
+      now: today && now > from && now < to ? { left: percent(at(now)) } : null,
+      minutes,
+      waited: minutes.wait ? `Waited ${shortDuration(minutes.wait, lang)}` : 'No waiting',
+      gasText: minutes.gas ? shortDuration(minutes.gas, lang) : '—',
+      electricText: minutes.electric ? shortDuration(minutes.electric, lang) : '—',
+      spoken:
+        `${label}: ${minutes.wait ? `waited ${spokenDuration(minutes.wait)} for gas` : 'no waiting for gas'}, ` +
+        `gas ${spoken(minutes.gas)}, electric ${spoken(minutes.electric)}`,
       episodes: listed,
-      spoken: here.length ? `${label}, ${count}, ${spokenDuration(minutes)} without gas` : `${label}, no load shedding`,
     };
   });
 }
 
-export function overviewView({ episodes, days, now, hass }) {
+// The dashboard card: the shown days whole, and the time spent waiting over all of them (the days' figures added up, so
+// the footer agrees with them).
+export function overviewView({ episodes, timeline: plan = NO_TIMELINE, days, now, hass }) {
   const lang = hass.locale?.language || 'en';
-  const oldest = days[days.length - 1];
-  const newest = days[0];
-  // Only episodes inside the shown days; one that ended before the oldest midnight is not shown at all.
-  const shown = episodesIn(episodes, oldest.start, newest.end);
-  const rows = stripRows({ episodes: shown, days, now, hass });
-  // The shown spans clipped to the days, so the total agrees with the durations listed.
-  const minutes = minutesIn(shown, oldest.start, newest.end, now);
-  return { rows, totalMs: minutes * MINUTE, total: minutes ? duration(minutes, lang) : null };
+  const rows = dayRows({ episodes, timeline: plan, days, now, hass });
+  const minutes = rows.reduce((sum, row) => sum + row.minutes.wait, 0);
+  return { rows, total: minutes ? shortDuration(minutes, lang) : null };
 }

@@ -4,20 +4,24 @@ import {
   DAYS_SHOWN,
   HISTORY_KEYS,
   OUTCOME_LABELS,
+  WHOLE_DAY,
   calendarDay,
   dayLabel,
+  dayPart,
+  dayRows,
   dayStart,
   dayWindows,
   episodesIn,
   minutesIn,
   overlap,
   percent,
+  shortDuration,
   shownMinutes,
   shownSpan,
   spokenDuration,
-  stripRows,
   summary,
   timeRange,
+  timeline,
   findEpisodes,
   historyRequest,
   overviewView,
@@ -45,7 +49,17 @@ const ids = {
 };
 
 test('the history keys are card keys, and three days are shown', () => {
-  assert.deepEqual(HISTORY_KEYS, ['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right']);
+  assert.deepEqual(HISTORY_KEYS, [
+    'load_shedding',
+    'failed_ignitions',
+    'burner_left',
+    'burner_right',
+    'element_1',
+    'element_2',
+    'target',
+    'vacation',
+    'timer',
+  ]);
   assert.equal(DAYS_SHOWN, 3);
 });
 
@@ -131,7 +145,7 @@ test('the history response becomes sorted series of changes by card key', () => 
   // An entity with no data, and a key with no entity.
   assert.deepEqual(series.burner_left, []);
   assert.deepEqual(series.burner_right, []);
-  assert.deepEqual(toSeries({}, {}), { load_shedding: [], failed_ignitions: [], burner_left: [], burner_right: [] });
+  assert.deepEqual(toSeries({}, {}), Object.fromEntries(HISTORY_KEYS.map((key) => [key, []])));
 });
 
 test('live states join the series only when something changed', () => {
@@ -460,38 +474,167 @@ test('no load shedding history means no episodes', () => {
   assert.deepEqual(findEpisodes({ load_shedding: on8([['off', 0, 0]]) }, NOW), []);
 });
 
+// The timeline: what heated and what was planned.
+
+const pts = (points) => on8(points.map(([s, h, m]) => [s, h, m]));
+
+test('gas and electric are either burner or either element on; unavailable ends a stretch', () => {
+  const series = {
+    burner_left: pts([
+      ['off', 0, 0],
+      ['on', 6, 0],
+      ['off', 6, 30],
+      ['on', 7, 0],
+    ]),
+    burner_right: pts([
+      ['on', 6, 20],
+      ['off', 6, 45],
+    ]),
+    element_1: pts([
+      ['on', 8, 0],
+      ['unavailable', 8, 10],
+      ['on', 8, 12],
+      ['off', 8, 20],
+    ]),
+    element_2: pts([
+      ['on', 8, 15],
+      ['unknown', 8, 30],
+    ]),
+  };
+  const t = timeline(series, NOW);
+  // The burners overlap into one stretch; one still on runs to now.
+  assert.deepEqual(t.gas, [
+    [at(8, 6, 0), at(8, 6, 45)],
+    [at(8, 7, 0), NOW],
+  ]);
+  assert.deepEqual(t.electric, [
+    [at(8, 8, 0), at(8, 8, 10)],
+    [at(8, 8, 12), at(8, 8, 30)],
+  ]);
+  // Missing entities leave their layers empty.
+  assert.deepEqual(timeline({}, NOW), { gas: [], electric: [], schedule: [], timer: [] });
+});
+
+test('a timer runs while its minutes left are above 0; a schedule while the target wants heat and nothing holds it', () => {
+  const series = {
+    timer: pts([
+      ['0', 0, 0],
+      ['45', 9, 0],
+      ['44', 9, 1],
+      ['1', 9, 44],
+      ['0', 9, 45],
+      ['unavailable', 9, 47],
+      ['30', 9, 50],
+    ]),
+    target: pts([
+      ['0', 0, 0],
+      ['60', 5, 0],
+      ['0.0', 7, 30],
+      ['55', 8, 0],
+      ['unknown', 10, 0],
+    ]),
+    vacation: pts([
+      ['off', 0, 0],
+      ['on', 8, 20],
+      ['off', 8, 40],
+    ]),
+  };
+  const t = timeline(series, NOW);
+  // Counting down is one stretch; 0 or unavailable ends it; one still counting runs to now.
+  assert.deepEqual(t.timer, [
+    [at(8, 9, 0), at(8, 9, 45)],
+    [at(8, 9, 50), NOW],
+  ]);
+  // Vacation holds the schedule back, a timer replaces it, and an unknown target ends it.
+  assert.deepEqual(t.schedule, [
+    [at(8, 5, 0), at(8, 7, 30)],
+    [at(8, 8, 0), at(8, 8, 20)],
+    [at(8, 8, 40), at(8, 9, 0)],
+    [at(8, 9, 45), at(8, 9, 50)],
+  ]);
+  // A target of 0.01 or more is demand; below it, or not a number, is none. A schedule still on runs to now.
+  const target = (state) => timeline({ target: pts([[state, 9, 0]]) }, NOW).schedule;
+  assert.deepEqual(target('0.01'), [[at(8, 9, 0), NOW]]);
+  for (const state of ['0', '0.004', '-5', '', 'unavailable', 'abc']) assert.deepEqual(target(state), [], state);
+  // Vacation without a target reading, or with no vacation entity: the target alone decides.
+  assert.deepEqual(timeline({ target: pts([['50', 9, 0]]), vacation: [] }, NOW).schedule, [[at(8, 9, 0), NOW]]);
+  // The history has no units: the target sensor's unit, when given, turns °F and K back into °C.
+  const fahrenheit = (state) => timeline({ target: pts([[state, 9, 0]]) }, NOW, '°F').schedule;
+  assert.deepEqual(fahrenheit('32'), []);
+  assert.deepEqual(fahrenheit('140'), [[at(8, 9, 0), NOW]]);
+  assert.deepEqual(timeline({ target: pts([['273.15', 9, 0]]) }, NOW, 'K').schedule, []);
+});
+
+test('short durations as the design writes them', () => {
+  assert.equal(shortDuration(40, 'en'), '40 min');
+  assert.equal(shortDuration(60, 'en'), '1 h');
+  assert.equal(shortDuration(65, 'en'), '1 h 5 m');
+  assert.equal(shortDuration(250, 'en'), '4 h 10 m');
+  // Whole minutes, at least one when there is any.
+  assert.equal(shortDuration(0.2, 'en'), '1 min');
+  assert.equal(shortDuration(59.6, 'en'), '1 h');
+  assert.equal(shortDuration(0, 'en'), '0 min');
+  assert.equal(shortDuration(1234 * 60, 'de'), '1.234 h');
+});
+
 // Episodes like the design's: two today (one ongoing), two on Monday, none on Sunday.
+const tries = (start, n) => Array.from({ length: n }, (_, i) => start + i * 600000);
 const design = [
   { start: at(7, 14, 20), end: at(7, 14, 50), waits: 3, failed: 3, tries: 4, outcome: 'lit' },
   { start: at(7, 22, 5), end: at(7, 23, 12), waits: 7, failed: 7, tries: 7, outcome: 'stopped' },
   { start: at(8, 6, 48), end: at(8, 6, 58), waits: 1, failed: 1, tries: 2, outcome: 'lit' },
   { start: at(8, 9, 41), end: NOW, waits: 3, failed: 3, tries: 3, outcome: 'ongoing' },
-].map((e) => ({ ...e, lastWaitEnd: e.end }));
+].map((e) => ({ ...e, lastWaitEnd: e.end, waitStarts: tries(e.start, e.waits) }));
+// Gas after the lit tries, electric in Monday's evening wait; a schedule every morning, a timer on Monday afternoon.
+const PLAN = {
+  gas: [
+    [at(7, 14, 50), at(7, 15, 30)],
+    [at(8, 6, 58), at(8, 7, 40)],
+  ],
+  electric: [[at(7, 22, 35), at(7, 23, 12)]],
+  schedule: [
+    [at(6, 6, 0), at(6, 8, 0)],
+    [at(7, 6, 0), at(7, 8, 0)],
+    [at(7, 13, 0), at(7, 14, 0)],
+    [at(8, 6, 0), at(8, 8, 0)],
+  ],
+  timer: [[at(7, 13, 30), at(7, 15, 0)]],
+};
 
-const view = (episodes, hass = HASS) => overviewView({ episodes, days: DAYS, now: NOW, hass });
+const view = (episodes, hass = HASS, plan = PLAN) =>
+  overviewView({ episodes, timeline: plan, days: DAYS, now: NOW, hass });
 
 test('the overview shows each day newest first, as the design', () => {
-  const { rows, totalMs, total } = view(design);
+  const { rows, total } = view(design);
   assert.deepEqual(
-    rows.map((r) => [r.key, r.label, r.today]),
+    rows.map((r) => [r.key, r.label, r.date, r.today]),
     [
-      [String(at(8, 0, 0)), 'Today', true],
-      [String(at(7, 0, 0)), 'Mon 7', false],
-      [String(at(6, 0, 0)), 'Sun 6', false],
+      [String(at(8, 0, 0)), 'Today', 'Today', true],
+      [String(at(7, 0, 0)), 'Mon 7', 'Mon, Dec 7', false],
+      [String(at(6, 0, 0)), 'Sun 6', 'Sun, Dec 6', false],
     ],
   );
 
   const [today, monday, sunday] = rows;
-  assert.deepEqual(today.bands, [
-    { left: '28.33%', width: '0.97%', ongoing: false },
-    { left: '40.35%', width: '2.22%', ongoing: true },
+  assert.deepEqual(today.bands, [{ left: '25.00%', width: '8.33%', kind: 'schedule' }]);
+  assert.deepEqual(today.wait, [
+    { left: '28.33%', width: '0.69%' },
+    { left: '40.35%', width: '2.22%' },
   ]);
-  assert.deepEqual(today.dots, [{ left: '29.03%' }]);
-  assert.deepEqual(today.now, { left: '42.57%', futureWidth: '57.43%' });
+  assert.deepEqual(today.ticks, [{ left: '28.33%' }, { left: '40.35%' }, { left: '41.04%' }, { left: '41.74%' }]);
+  assert.deepEqual(today.gas, [{ left: '29.03%', width: '2.92%' }]);
+  assert.deepEqual(today.electric, []);
+  // Today: the future dimmed from now, and a line at now.
+  assert.deepEqual(today.veil, { left: '42.57%', width: '57.43%' });
+  assert.deepEqual(today.now, { left: '42.57%' });
+  assert.deepEqual(today.minutes, { wait: 42, gas: 42, electric: 0 });
+  assert.deepEqual([today.waited, today.gasText, today.electricText], ['Waited 42 min', '42 min', '—']);
+  assert.equal(today.spoken, 'Today: waited 42 minutes for gas, gas 42 minutes, electric none');
   assert.deepEqual(
     today.episodes.map((e) => ({ ...e, range: plain(e.range) })),
     [
       {
+        key: String(at(8, 9, 41)),
         range: '9:41 AM – now',
         summary: '3 tries so far · all failed',
         duration: '32 min',
@@ -499,6 +642,7 @@ test('the overview shows each day newest first, as the design', () => {
         outcomeLabel: 'Ongoing',
       },
       {
+        key: String(at(8, 6, 48)),
         range: '6:48 – 6:58 AM',
         summary: '2 tries · 1 failed',
         duration: '10 min',
@@ -507,43 +651,50 @@ test('the overview shows each day newest first, as the design', () => {
       },
     ],
   );
-  assert.equal(today.spoken, 'Today, 2 load shedding episodes, 42 minutes without gas');
 
+  // A timer wins over a schedule: the schedule is cut where the timer runs, the timer drawn after it.
   assert.deepEqual(monday.bands, [
-    { left: '59.72%', width: '2.08%', ongoing: false },
-    { left: '92.01%', width: '4.65%', ongoing: false },
+    { left: '25.00%', width: '8.33%', kind: 'schedule' },
+    { left: '54.17%', width: '2.08%', kind: 'schedule' },
+    { left: '56.25%', width: '6.25%', kind: 'timer' },
   ]);
-  assert.deepEqual(monday.dots, [{ left: '61.81%' }]);
-  assert.equal(monday.now, null);
+  assert.deepEqual([monday.veil, monday.now], [null, null]);
+  assert.deepEqual(monday.minutes, { wait: 97, gas: 40, electric: 37 });
+  assert.deepEqual([monday.waited, monday.gasText, monday.electricText], ['Waited 1 h 37 m', '40 min', '37 min']);
+  assert.equal(monday.ticks.length, 10);
+  assert.equal(monday.spoken, 'Mon 7: waited 1 hour 37 minutes for gas, gas 40 minutes, electric 37 minutes');
   assert.deepEqual(
     monday.episodes.map((e) => [plain(e.range), e.summary, e.duration, e.outcomeLabel]),
     [
-      ['10:05 – 11:12 PM', '7 tries · all failed', '1 h 7 min', 'Stopped trying'],
+      ['10:05 – 11:12 PM', '7 tries · all failed', '1 h 7 m', 'Stopped trying'],
       ['2:20 – 2:50 PM', '4 tries · 3 failed', '30 min', 'Lit'],
     ],
   );
-  assert.equal(monday.spoken, 'Mon 7, 2 load shedding episodes, 1 hour 37 minutes without gas');
 
-  assert.deepEqual([sunday.bands, sunday.dots, sunday.now, sunday.episodes], [[], [], null, []]);
-  assert.equal(sunday.spoken, 'Sun 6, no load shedding');
+  assert.deepEqual(
+    [sunday.wait, sunday.ticks, sunday.gas, sunday.now, sunday.veil, sunday.episodes],
+    [[], [], [], null, null, []],
+  );
+  assert.deepEqual([sunday.waited, sunday.gasText], ['No waiting', '—']);
+  assert.equal(sunday.spoken, 'Sun 6: no waiting for gas, gas none, electric none');
 
-  assert.equal(totalMs, 139 * 60000);
-  assert.equal(total, '2 h 19 min');
+  // The footer adds up the days' waits.
+  assert.equal(total, '2 h 19 m');
+  assert.equal(view([]).total, null);
 });
 
-test('an episode across midnight is banded on both days and listed under the day it started', () => {
+test('an episode across midnight waits on both days and is listed under the day it started', () => {
   const episode = { start: at(6, 23, 50), end: at(7, 0, 30), waits: 4, failed: 4, tries: 4, outcome: 'stopped' };
   const lit = { start: at(7, 23, 55), end: at(8, 0, 5), waits: 1, failed: 1, tries: 2, outcome: 'lit' };
-  const [today, monday, sunday] = view([episode, lit]).rows;
-  // Clamped at the end of the day; at least 14 minutes wide otherwise.
-  assert.deepEqual(sunday.bands, [{ left: '99.31%', width: '0.69%', ongoing: false }]);
-  assert.deepEqual(monday.bands, [
-    { left: '0.00%', width: '2.08%', ongoing: false },
-    { left: '99.65%', width: '0.35%', ongoing: false },
+  const [today, monday, sunday] = overviewView({ episodes: [episode, lit], days: DAYS, now: NOW, hass: HASS }).rows;
+  assert.deepEqual(sunday.wait, [{ left: '99.31%', width: '0.69%' }]);
+  assert.deepEqual(monday.wait, [
+    { left: '0.00%', width: '2.08%' },
+    { left: '99.65%', width: '0.35%' },
   ]);
-  assert.deepEqual(today.bands, [{ left: '0.00%', width: '0.97%', ongoing: false }]);
-  // The flame lit after midnight: the dot is on that day only.
-  assert.deepEqual([sunday.dots, monday.dots, today.dots], [[], [], [{ left: '0.35%' }]]);
+  assert.deepEqual(today.wait, [{ left: '0.00%', width: '0.35%' }]);
+  // Without waitStarts, the episode's start is its one try.
+  assert.deepEqual([sunday.ticks, monday.ticks, today.ticks], [[{ left: '99.31%' }], [{ left: '99.65%' }], []]);
   assert.deepEqual(
     sunday.episodes.map((e) => plain(e.range)),
     ['11:50 PM – 12:30 AM'],
@@ -553,22 +704,21 @@ test('an episode across midnight is banded on both days and listed under the day
     ['11:55 PM – 12:05 AM'],
   );
   assert.deepEqual(today.episodes, []);
-  assert.equal(sunday.spoken, 'Sun 6, 1 load shedding episode, 10 minutes without gas');
-  assert.equal(monday.spoken, 'Mon 7, 2 load shedding episodes, 35 minutes without gas');
-  assert.equal(today.spoken, 'Today, 1 load shedding episode, 5 minutes without gas');
+  assert.deepEqual([sunday.minutes.wait, monday.minutes.wait, today.minutes.wait], [10, 35, 5]);
+  // Without a timeline the plan and heat layers are empty.
+  assert.deepEqual([today.bands, today.gas, today.electric], [[], [], []]);
 });
 
 test('an episode from before the oldest day is listed under it and counted from its midnight', () => {
   const before = { start: at(5, 23, 0), end: at(6, 0, 20), waits: 6, failed: 6, tries: 6, outcome: 'stopped' };
   const gone = { start: at(5, 20, 0), end: at(5, 20, 10), waits: 1, failed: 1, tries: 1, outcome: 'stopped' };
-  const { rows, totalMs, total } = view([gone, before]);
+  const { rows, total } = view([gone, before]);
   const sunday = rows[2];
-  assert.deepEqual(sunday.bands, [{ left: '0.00%', width: '1.39%', ongoing: false }]);
+  assert.deepEqual(sunday.wait, [{ left: '0.00%', width: '1.39%' }]);
   assert.deepEqual(
     sunday.episodes.map((e) => [plain(e.range), e.duration]),
-    [['11:00 PM – 12:20 AM', '1 h 20 min']],
+    [['11:00 PM – 12:20 AM', '1 h 20 m']],
   );
-  assert.equal(totalMs, 20 * 60000);
   assert.equal(total, '20 min');
   assert.deepEqual(view([gone]).rows[2].episodes, []);
 });
@@ -595,7 +745,7 @@ test('the overview words every outcome, with one try said once', () => {
   // At least one minute, and hours past 60.
   const short = { ...episode('stopped', 1, 1), end: at(8, 7, 0, 20) };
   assert.equal(view([short]).rows[0].episodes[0].duration, '1 min');
-  assert.equal(view([episode('stopped', 1, 1, 67)]).rows[0].episodes[0].duration, '1 h 7 min');
+  assert.equal(view([episode('stopped', 1, 1, 67)]).rows[0].episodes[0].duration, '1 h 7 m');
 });
 
 test('the range follows the 12 or 24 hour clock and the display zone', () => {
@@ -615,14 +765,12 @@ test('the range follows the 12 or 24 hour clock and the display zone', () => {
   assert.deepEqual(ranges(utc), ['1:48 – 1:58 AM', '6:50 – 7:10 AM']);
 });
 
-test('with no time without gas in the shown days, there is no total', () => {
-  const empty = view([]);
-  assert.deepEqual([empty.totalMs, empty.total], [0, null]);
+test('a wait under a minute still draws and counts its minute', () => {
   const blink = { start: at(8, 7, 0), end: at(8, 7, 0, 20), waits: 1, failed: 1, tries: 1, outcome: 'stopped' };
-  // Both ends show 7:00, so no whole minute passed; the spoken day still says at least a minute.
-  const short = view([blink]);
-  assert.deepEqual([short.totalMs, short.total], [0, null]);
-  assert.equal(short.rows[0].spoken, 'Today, 1 load shedding episode, 1 minute without gas');
+  const { rows, total } = view([blink]);
+  assert.deepEqual(rows[0].wait, [{ left: '29.17%', width: '0.35%' }]);
+  assert.deepEqual([rows[0].minutes.wait, rows[0].waited, total], [1, 'Waited 1 min', '1 min']);
+  assert.equal(rows[0].episodes[0].duration, '1 min');
 });
 
 test('the overview works from the history to the words', () => {
@@ -647,7 +795,13 @@ test('the overview works from the history to the words', () => {
     ]),
     burner_right: flameOff,
   };
-  const { rows, total } = view(findEpisodes(series, NOW));
+  const { rows, total } = overviewView({
+    episodes: findEpisodes(series, NOW),
+    timeline: timeline(series, NOW),
+    days: DAYS,
+    now: NOW,
+    hass: HASS,
+  });
   assert.deepEqual(
     rows[0].episodes.map((e) => [plain(e.range), e.summary, e.duration]),
     [
@@ -655,6 +809,8 @@ test('the overview works from the history to the words', () => {
       ['6:48 – 6:58 AM', '2 tries · 1 failed', '10 min'],
     ],
   );
+  assert.equal(rows[0].gasText, '32 min');
+  assert.equal(rows[0].ticks.length, 2);
   assert.equal(total, '42 min');
 });
 
@@ -662,13 +818,12 @@ test('a duration agrees with the clock times shown, whatever the seconds', () =>
   // 2:47:05 – 2:50:55 PM reads "2:47 – 2:50 PM": 3 minutes, not the 3.8 that rounds to 4.
   const episode = { start: at(8, 14, 47, 5), end: at(8, 14, 50, 55), waits: 1, failed: 1, tries: 2, outcome: 'lit' };
   const later = NOW + 6 * 36e5;
-  const { rows, total, totalMs } = overviewView({ episodes: [episode], days: DAYS, now: later, hass: HASS });
+  const { rows, total } = overviewView({ episodes: [episode], days: DAYS, now: later, hass: HASS });
   assert.deepEqual(
     rows[0].episodes.map((e) => [plain(e.range), e.duration]),
     [['2:47 – 2:50 PM', '3 min']],
   );
-  assert.deepEqual([total, totalMs], ['3 min', 3 * 60000]);
-  assert.equal(rows[0].spoken, 'Today, 1 load shedding episode, 3 minutes without gas');
+  assert.deepEqual([total, rows[0].minutes.wait], ['3 min', 3]);
   // 2:47:55 – 2:48:05 PM is under a minute but crosses one: 1 min, as both ends say.
   assert.equal(shownMinutes({ ...episode, start: at(8, 14, 47, 55), end: at(8, 14, 48, 5) }), 1);
   // An ongoing episode counts whole minutes to now, which may be later than its end.
@@ -676,6 +831,69 @@ test('a duration agrees with the clock times shown, whatever the seconds', () =>
   assert.equal(shownMinutes(ongoing, at(8, 10, 13, 59)), 32);
   assert.deepEqual(shownSpan(ongoing, at(8, 10, 13, 59)), { start: at(8, 9, 41), end: at(8, 10, 13) });
   assert.equal(shownMinutes(ongoing), 19);
+});
+
+// Day strips zoomed to part of the day.
+
+const rows = (zoom, extra = {}) =>
+  dayRows({ episodes: design, timeline: PLAN, days: DAYS, now: NOW, hass: HASS, zoom, ...extra });
+
+test('a zoomed strip draws only the window, cut at its edges, as percent of the window', () => {
+  // 6 – 8 AM: two hours, so a minute is 1/120 of the strip.
+  const [today, monday] = rows({ from: 360, to: 480 });
+  assert.deepEqual(today.bands, [{ left: '0.00%', width: '100.00%', kind: 'schedule' }]);
+  assert.deepEqual(today.wait, [{ left: '40.00%', width: '8.33%' }]);
+  assert.deepEqual(today.ticks, [{ left: '40.00%' }]);
+  assert.deepEqual(today.gas, [{ left: '48.33%', width: '35.00%' }]);
+  // Now (10:13 AM) is after the window: no veil, no line.
+  assert.deepEqual([today.veil, today.now], [null, null]);
+  assert.deepEqual(today.minutes, { wait: 10, gas: 42, electric: 0 });
+  // Monday's waits and gas are all later in the day.
+  assert.deepEqual([monday.wait, monday.ticks, monday.gas], [[], [], []]);
+  assert.equal(monday.waited, 'No waiting');
+  // The card's list still has every episode of the day.
+  assert.equal(monday.episodes.length, 2);
+
+  // 9 – 11 AM: today's ongoing wait is cut at now, the rest of the window veiled, now strictly inside.
+  const [morning] = rows({ from: 540, to: 660 });
+  assert.deepEqual(morning.wait, [{ left: '34.17%', width: '26.67%' }]);
+  assert.deepEqual(morning.ticks, [{ left: '34.17%' }, { left: '42.50%' }, { left: '50.83%' }]);
+  assert.deepEqual(morning.veil, { left: '60.83%', width: '39.17%' });
+  assert.deepEqual(morning.now, { left: '60.83%' });
+  assert.equal(morning.minutes.wait, 32);
+
+  // A window wholly after now is all veil and has no line; one ending at now has neither.
+  const [evening] = rows({ from: 1080, to: 1260 });
+  assert.deepEqual([evening.veil, evening.now], [{ left: '0.00%', width: '100.00%' }, null]);
+  const [upToNow] = dayRows({ episodes: [], days: DAYS, now: at(8, 11, 0), hass: HASS, zoom: { from: 600, to: 660 } });
+  assert.deepEqual([upToNow.veil, upToNow.now], [null, null]);
+
+  // Bars narrower than 0.35 % are widened, and kept inside the strip.
+  const blip = { gas: [[at(7, 23, 59, 30), at(8, 0, 0)]], electric: [], schedule: [], timer: [] };
+  const [, edge] = dayRows({ episodes: [], timeline: blip, days: DAYS, now: NOW, hass: HASS });
+  assert.deepEqual(edge.gas, [{ left: '99.65%', width: '0.35%' }]);
+  assert.deepEqual([edge.minutes.gas, edge.gasText], [1, '1 min']);
+  assert.deepEqual(rows(WHOLE_DAY), rows(undefined));
+});
+
+test('on a DST day the window covers the same share of the day', () => {
+  // Berlin springs forward on Sun 29 Mar 2026: a 23-hour day from 23:00 UTC on the 28th.
+  const berlin = { ...HASS, config: { time_zone: 'Europe/Berlin' } };
+  const now = Date.UTC(2026, 2, 30, 10);
+  const days = dayWindows(now, 'Europe/Berlin');
+  const spring = days[1];
+  assert.equal(spring.end - spring.start, 23 * 36e5);
+  // The second half of the day starts 11.5 hours in.
+  assert.deepEqual(dayPart(spring, { from: 720, to: 1440 }), {
+    from: spring.start + 11.5 * 36e5,
+    to: spring.end,
+  });
+  const gas = [[spring.start + 11.5 * 36e5, spring.start + 12.65 * 36e5]];
+  const plan = { gas, electric: [], schedule: [], timer: [] };
+  const [, row] = dayRows({ episodes: [], timeline: plan, days, now, hass: berlin, zoom: { from: 720, to: 1440 } });
+  assert.deepEqual(row.gas, [{ left: '0.00%', width: '10.00%' }]);
+  assert.equal(row.minutes.gas, 69);
+  assert.equal(row.label, 'Sun 29');
 });
 
 test('the shared helpers are exported for the details', () => {
@@ -697,6 +915,6 @@ test('the shared helpers are exported for the details', () => {
   const into = { start: at(5, 23, 0), end: at(6, 0, 20) };
   assert.deepEqual(episodesIn([before, into, lit], DAYS[2].start, DAYS[0].end), [into, lit]);
   assert.equal(minutesIn([into, lit], DAYS[2].start, DAYS[0].end), 30);
-  // The overview's rows are the strip rows.
-  assert.deepEqual(stripRows({ episodes: design, days: DAYS, now: NOW, hass: HASS }), view(design).rows);
+  // The overview's rows are the whole-day strip rows.
+  assert.deepEqual(rows(WHOLE_DAY), view(design).rows);
 });

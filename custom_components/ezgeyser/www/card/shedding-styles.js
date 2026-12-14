@@ -1,40 +1,104 @@
-// The gas load shedding card's styles. The colours are the overview card's tokens (styles.js) plus the strip's own.
+// The gas load shedding card's styles, and what the history window shares with it: the colours, the day strip, the
+// outcome labels and the legend's swatches. The colours are the design's (Readme section 7), light and dark. With the
+// theme option on auto, the page, card, line and text colours follow the Home Assistant theme and fall back to the
+// design's; a card set to light or dark keeps the design's own, so its text always suits its surface. Every corner is
+// square, as the design asks.
 export const SHEDDING_STYLE = `
 /* Colours, light theme */
 :host {
   display: block;
-  --surface: #EFEDF4;
-  --text: #1B1B1F;
-  --secondary: #46464F;
-  --line: #DAD8E2;
+  --own-page: #F7F6FA;
+  --own-surface: #FFFFFF;
+  --own-line: #DAD8E2;
+  --own-text: #1B1B1F;
+  --own-secondary: #55545E;
+  --faint: #6C6B76;
+  --dim: #B0AEB9;
+  --line-strong: #B5B3BE;
+  --dialog: #F7F6FA;
+  --dialog-line: #DAD8E2;
+  --panel: #F4F3F8;
+  --primary: #3B57A6;
+  --on-primary: #FFFFFF;
+  --primary-bg: #DCE2FA;
   --ok: #1E6B3A;
   --ok-bg: #D4EEDB;
   --warn: #8A5100;
   --warn-bg: #FFDDB8;
-  --primary: #3B57A6;
-  --panel: #FBF8FF;
-  --strip: #E0DEE7;
-  --strip-track: #C9C7D2;
-  --band: #A85A00;
-  --neutral-bg: #E1DFE8;
+  --neutral-bg: #E6E4EC;
+  --track: #ECEAF1;
+  --grid: rgba(255, 255, 255, .85);
+  --hatch-line: #E1DFE8;
+  --sched: rgba(59, 87, 166, .18);
+  --sched-key: rgba(59, 87, 166, .26);
+  --sched-mini: rgba(59, 87, 166, .12);
+  --sched-swatch: rgba(59, 87, 166, .45);
+  --timer: rgba(0, 150, 136, .26);
+  --timer-key: rgba(0, 150, 136, .36);
+  --timer-swatch: rgba(0, 150, 136, .5);
+  --gas: #D9412C;
+  --elec: #E0A000;
+  --wait: rgba(27, 27, 31, .2);
+  --tick: #3F3E48;
+  --wait-text: #55545E;
+  --veil: rgba(255, 255, 255, .66);
+  --shade: rgba(247, 246, 250, .74);
+  --menu-shadow: rgba(0, 0, 0, .16);
+  --page: var(--own-page);
+  --surface: var(--own-surface);
+  --line: var(--own-line);
+  --text: var(--own-text);
+  --secondary: var(--own-secondary);
 }
 
 /* Dark theme */
 :host([dark]) {
-  --surface: #202024;
-  --text: #E5E1E6;
-  --secondary: #C6C5CF;
-  --line: #34343A;
+  --own-page: #111113;
+  --own-surface: #1B1B1F;
+  --own-line: #2C2C33;
+  --own-text: #ECEAF0;
+  --own-secondary: #A6A5B0;
+  --faint: #8F8E99;
+  --dim: #5E5D68;
+  --line-strong: #57565E;
+  --dialog: #25252B;
+  --dialog-line: #3A3A42;
+  --panel: #25252B;
+  --primary: #B4C5FF;
+  --on-primary: #13285E;
+  --primary-bg: #2B3A66;
   --ok: #9AD6A9;
   --ok-bg: #1E3826;
   --warn: #FFB95E;
   --warn-bg: #4A2B00;
-  --primary: #B4C5FF;
-  --panel: #2C2C32;
-  --strip: #151518;
-  --strip-track: #34343A;
-  --band: #FFB95E;
   --neutral-bg: #34343A;
+  --track: #232328;
+  --grid: rgba(0, 0, 0, .26);
+  --hatch-line: #2C2C33;
+  --sched: rgba(138, 160, 255, .17);
+  --sched-key: rgba(138, 160, 255, .26);
+  --sched-mini: rgba(138, 160, 255, .12);
+  --sched-swatch: rgba(138, 160, 255, .45);
+  --timer: rgba(72, 214, 190, .26);
+  --timer-key: rgba(72, 214, 190, .34);
+  --timer-swatch: rgba(72, 214, 190, .5);
+  --gas: #FF6A55;
+  --elec: #FFC83D;
+  --wait: rgba(255, 255, 255, .24);
+  --tick: #E3E6EE;
+  --wait-text: #C9CEDA;
+  --veil: rgba(27, 27, 31, .62);
+  --shade: rgba(17, 17, 19, .66);
+  --menu-shadow: rgba(0, 0, 0, .35);
+}
+
+/* The theme option on auto: the Home Assistant theme's page, card, line and text colours */
+:host([auto]) {
+  --page: var(--primary-background-color, var(--own-page));
+  --surface: var(--ha-card-background, var(--card-background-color, var(--own-surface)));
+  --line: var(--divider-color, var(--own-line));
+  --text: var(--primary-text-color, var(--own-text));
+  --secondary: var(--secondary-text-color, var(--own-secondary));
 }
 
 /* The card surface and its font */
@@ -43,10 +107,10 @@ export const SHEDDING_STYLE = `
 }
 ha-card {
   display: block;
-  background: var(--ha-card-background, var(--surface));
+  background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--ha-card-border-color, var(--line));
-  border-radius: var(--ha-card-border-radius, 16px);
+  border: 1px solid var(--line);
+  border-radius: 0;
   box-shadow: var(--ha-card-box-shadow, none);
   overflow: hidden;
   font-family: var(--paper-font-body1_-_font-family, Roboto, Arial, sans-serif);
@@ -54,7 +118,7 @@ ha-card {
 .card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   padding: 14px 16px 10px;
   container-type: inline-size;
@@ -96,7 +160,7 @@ ha-card {
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-radius: 20px;
+  border-radius: 0;
   font-size: 12px;
   font-weight: 500;
   color: var(--warn);
@@ -108,32 +172,150 @@ ha-card {
   height: 16px;
 }
 
-/* Day rows: a button with the day, its strip and the chevron, then the day's episodes when open */
+/* A day strip, back to front: the schedule and timer tints, the grid, the waiting bar with a line per failed try and
+   the gas bar in the top half, the electric bar in the bottom half (the halves touch, centred), then today's veil
+   over the rest of the day and the now line. The card's strip is 32 px with 13 px halves; the history's sets its own. */
+.strip {
+  --lane: 13px;
+  --gas-top: 3px;
+  --elec-top: 16px;
+  --tick-width: 1px;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 32px;
+  overflow: hidden;
+  background: var(--track);
+}
+.strip > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.strip > .wait, .strip > .tick, .strip > .gas, .strip > .electric {
+  bottom: auto;
+  top: var(--gas-top);
+  height: var(--lane);
+}
+.strip > .electric {
+  top: var(--elec-top);
+}
+.band.schedule {
+  background: var(--sched);
+}
+.band.timer {
+  background: var(--timer);
+}
+.strip > .grid {
+  width: 1px;
+  background: var(--grid);
+}
+.wait {
+  background: var(--wait);
+}
+.tick {
+  width: var(--tick-width);
+  background: var(--tick);
+}
+.gas {
+  background: var(--gas);
+}
+.electric {
+  background: var(--elec);
+}
+.veil {
+  background: var(--veil);
+}
+.strip > .now {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+}
+/* On the card a whole day is about 310 px, so a short bar keeps 3 px to stay visible. */
+.card .strip > .wait, .card .strip > .gas, .card .strip > .electric {
+  min-width: 3px;
+}
+
+/* The legend's swatches: tints as blocks, bars as lines, and the waiting bar with its try lines */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--secondary);
+}
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.swatch {
+  position: relative;
+  flex: none;
+  width: 12px;
+  height: 6px;
+}
+.swatch.schedule, .swatch.timer {
+  height: 10px;
+}
+.swatch.schedule {
+  background: var(--sched-key);
+}
+.swatch.timer {
+  background: var(--timer-key);
+}
+.swatch.gas {
+  background: var(--gas);
+}
+.swatch.electric {
+  background: var(--elec);
+}
+.swatch.waiting {
+  width: 13px;
+  height: 9px;
+  background: var(--wait);
+}
+.swatch.waiting > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--tick);
+}
+.swatch.waiting > span:nth-child(1) {
+  left: 1px;
+}
+.swatch.waiting > span:nth-child(2) {
+  left: 5px;
+}
+.swatch.waiting > span:nth-child(3) {
+  left: 9px;
+}
+
+/* Day rows: a button with the day line (the day, its waiting and the chevron) over its strip, then the day's episodes
+   when open */
 .days {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
 .day {
   display: flex;
   flex-direction: column;
-  margin: 0 -4px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--strip);
 }
 .day-button {
   font: inherit;
   color: inherit;
   cursor: pointer;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   width: 100%;
-  height: 32px;
   margin: 0;
-  padding: 0 8px 0 10px;
+  padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -141,86 +323,46 @@ ha-card {
 }
 .day-button:focus-visible {
   outline: 2px solid var(--primary);
-  outline-offset: -2px;
-  border-radius: 9px;
+  outline-offset: 2px;
+}
+.day-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16px;
 }
 .day-label {
-  width: 44px;
-  flex: none;
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   font-weight: 400;
   color: var(--secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .day-label.today {
   font-weight: 600;
   color: var(--text);
 }
-.strip {
-  position: relative;
-  display: block;
-  flex: 1;
-  min-width: 0;
-  height: 14px;
-}
-.track {
-  position: absolute;
-  inset: 0;
-  display: block;
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--strip-track);
-}
-.track > span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-.grid {
-  width: 1px;
-  background: var(--strip);
-}
-.future {
-  right: 0;
-  background: repeating-linear-gradient(90deg, var(--strip) 0 3px, var(--strip-track) 3px 6px);
-}
-.band {
-  background: var(--band);
-}
-.band.ongoing {
-  background: repeating-linear-gradient(135deg, var(--band) 0 3px, var(--warn-bg) 3px 6px);
-}
-.dot {
-  position: absolute;
-  top: 1px;
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  border-radius: 6px;
-  background: var(--ok);
-  border: 2px solid var(--strip);
-}
-.now {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--text);
+.day-waited {
+  flex: none;
+  font-size: 11px;
+  color: var(--secondary);
+  white-space: nowrap;
 }
 .chevron {
   flex: none;
   width: 14px;
   height: 14px;
-  color: var(--secondary);
+  color: var(--faint);
 }
 
 /* The open day's episodes */
 .episodes {
   display: flex;
   flex-direction: column;
-  border-radius: 0 0 10px 10px;
+  margin-top: 6px;
   background: var(--panel);
 }
 .episodes[hidden] {
@@ -277,7 +419,7 @@ ha-card {
   gap: 4px;
   height: 20px;
   padding: 0 7px;
-  border-radius: 10px;
+  border-radius: 0;
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
@@ -299,43 +441,36 @@ ha-card {
   background: var(--warn-bg);
 }
 
-/* The hour axis, under the strips: the side spaces line it up with them */
+/* The hour axis under the strips, which span the card's full width; the end labels hang inwards */
 .axis {
-  display: flex;
-  gap: 8px;
-}
-.axis-start {
-  width: 51px;
-  flex: none;
-}
-.axis-end {
-  width: 19px;
-  flex: none;
-}
-.axis-labels {
   position: relative;
-  flex: 1;
-  min-width: 0;
   height: 16px;
+  margin-top: -6px;
   font-size: 11px;
   line-height: 16px;
-  color: var(--secondary);
+  color: var(--faint);
   white-space: nowrap;
 }
-.axis-labels span {
+.axis span {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
 }
+.axis .axis-start {
+  transform: none;
+}
+.axis .axis-end {
+  transform: translateX(-100%);
+}
 /* A narrow card keeps midnight and noon only, so the labels never overlap, and the badge its icon only, so the
    title keeps its room */
 @container (max-width: 250px) {
-  .axis-labels .minor, .badge span {
+  .axis .minor, .badge span {
     display: none;
   }
 }
 
-/* Footer: the total, and the History button that opens the details window */
+/* Footer: the total, and the History button that opens the history window */
 .footer {
   display: flex;
   align-items: center;
@@ -354,7 +489,7 @@ ha-card {
   margin: 0;
   padding: 0 6px 0 12px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 0;
   background: transparent;
   font: inherit;
   font-size: 14px;

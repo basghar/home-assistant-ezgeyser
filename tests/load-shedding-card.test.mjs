@@ -2,7 +2,9 @@ import { afterEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIELDS } from '../custom_components/ezgeyser/www/card/entities.js';
 
-// The browser globals the card needs: a shadow root whose ha-card, details window (with its two parts) and episode
+const camel = (name) => name.replace(/^data-/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
+
+// The browser globals the card needs: a shadow root whose ha-card, history window (with its two parts) and episode
 // window record what the card writes, their listeners and what gets focus. A dialog's close() fires its close event.
 function fakeElement() {
   const element = {
@@ -33,6 +35,7 @@ function fakeElement() {
     querySelectorAll(selector) {
       const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
       return [...element.html.matchAll(new RegExp(`${name}="([^"]+)"`, 'g'))].map((m) => ({
+        dataset: { [camel(name)]: m[1] },
         focus: () => (element.focused = `[${name}="${m[1]}"]`),
       }));
     },
@@ -62,6 +65,7 @@ class Element {
     const parts = {
       'ha-card': (this.haCard = fakeElement()),
       'dialog.history': (this.window = fakeElement()),
+      '.frame': (this.frame = { clientWidth: 1000 }),
       '.controls': (this.controls = fakeElement()),
       '.content': (this.content = fakeElement()),
       'dialog.episode-window': (this.episode = fakeElement()),
@@ -70,17 +74,13 @@ class Element {
     return this.shadowRoot;
   }
   toggleAttribute(name, on) {
-    this.dark = name === 'dark' ? on : this.dark;
+    this.attributes = { ...this.attributes, [name]: on };
   }
 }
 const defined = [];
 globalThis.HTMLElement = Element;
 globalThis.customElements = { get: () => undefined, define: (...args) => defined.push(args) };
-const navigations = [];
-globalThis.window = {
-  history: { pushState: (state, title, url) => navigations.push(url) },
-  dispatchEvent: (event) => navigations.push(event.type),
-};
+globalThis.window = {};
 // Imported after the globals it defines itself against.
 const { EzGeyserLoadSheddingCard, REFRESH_MS } = await import(
   '../custom_components/ezgeyser/www/card/shedding-card.js'
@@ -90,13 +90,26 @@ const NOW = Date.parse('2026-12-08T10:13:00Z'); // A Tuesday; the shown days are
 const at = (iso) => Date.parse(iso) / 1000;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-const BINARY = new Set(['load_shedding', 'burner_left', 'burner_right']);
+const KEYS = [
+  'top',
+  'load_shedding',
+  'failed_ignitions',
+  'burner_left',
+  'burner_right',
+  'element_1',
+  'element_2',
+  'target',
+  'vacation',
+  'timer',
+];
+const BINARY = new Set(['load_shedding', 'burner_left', 'burner_right', 'element_1', 'element_2', 'vacation']);
 // A geyser's entity IDs for the keys the card reads; `skip` leaves keys out, as an older integration does.
 function geyser(device, prefix, skip = []) {
   const ids = Object.fromEntries(
-    ['top', 'load_shedding', 'failed_ignitions', 'burner_left', 'burner_right']
-      .filter((key) => !skip.includes(key))
-      .map((key) => [key, `${BINARY.has(key) ? 'binary_sensor' : 'sensor'}.${prefix}_${FIELDS[key]}`]),
+    KEYS.filter((key) => !skip.includes(key)).map((key) => [
+      key,
+      `${BINARY.has(key) ? 'binary_sensor' : 'sensor'}.${prefix}_${FIELDS[key]}`,
+    ]),
   );
   const entities = Object.fromEntries(
     Object.entries(ids).map(([key, id]) => [
@@ -110,8 +123,9 @@ function geyser(device, prefix, skip = []) {
 const MASTER = geyser('master-device', 'master');
 const KITCHEN = geyser('kitchen-device', 'kitchen');
 
-// The design's three days: on Today a lit 6:48 – 6:58 AM and an ongoing one since 9:41 AM; on Mon 7 a lit 2:20 –
-// 2:50 PM and a stopped 10:05 – 11:12 PM; Sun 6 none. 10 + 32 + 30 + 67 min = 2 h 19 min.
+// The design's three days: on Today a lit 6:48 – 6:58 AM and an ongoing one since 9:41 AM, inside the 6 – 8 AM
+// schedule; on Mon 7 a lit 2:20 – 2:50 PM inside a 2 – 3 PM timer, and a stopped 10:05 – 11:12 PM inside the 10 –
+// 11:30 PM schedule, with the element on 10:35 – 11:10 PM; Sun 6 none. Waiting 10 + 32 + 30 + 67 min = 2 h 19 m.
 function history({ ids }) {
   return {
     [ids.load_shedding]: [
@@ -139,17 +153,41 @@ function history({ ids }) {
       { s: 'off', lu: at('2026-12-08T07:30:00Z') },
     ],
     [ids.burner_right]: [{ s: 'off', lu: at('2026-12-05T18:00:00Z') }],
+    [ids.element_1]: [
+      { s: 'off', lu: at('2026-12-05T18:00:00Z') },
+      { s: 'on', lu: at('2026-12-07T22:35:00Z') },
+      { s: 'off', lu: at('2026-12-07T23:10:00Z') },
+    ],
+    [ids.target]: [
+      { s: '0', lu: at('2026-12-05T18:00:00Z') },
+      { s: '55', lu: at('2026-12-07T22:00:00Z') },
+      { s: '0', lu: at('2026-12-07T23:30:00Z') },
+      { s: '55', lu: at('2026-12-08T06:00:00Z') },
+      { s: '0', lu: at('2026-12-08T08:00:00Z') },
+    ],
+    [ids.vacation]: [{ s: 'off', lu: at('2026-12-05T18:00:00Z') }],
+    [ids.timer]: [
+      { s: '0', lu: at('2026-12-05T18:00:00Z') },
+      { s: '60', lu: at('2026-12-07T14:00:00Z') },
+      { s: '0', lu: at('2026-12-07T15:00:00Z') },
+    ],
   };
 }
 
 function states({ ids }, shedding = 'on') {
-  const state = (s, iso) => ({ state: s, attributes: {}, last_changed: iso, last_updated: iso });
+  const state = (s, iso, attributes = {}) => ({ state: s, attributes, last_changed: iso, last_updated: iso });
+  const old = '2026-12-05T18:00:00Z';
   return {
     [ids.top]: state('51.8', '2026-12-08T10:00:00Z'),
     [ids.load_shedding]: state(shedding, '2026-12-08T09:41:00Z'),
     [ids.failed_ignitions]: state('104', '2026-12-08T10:01:10Z'),
     [ids.burner_left]: state('off', '2026-12-08T07:30:00Z'),
-    [ids.burner_right]: state('off', '2026-12-05T18:00:00Z'),
+    [ids.burner_right]: state('off', old),
+    [ids.element_1]: state('off', '2026-12-07T23:10:00Z'),
+    [ids.element_2]: state('off', old),
+    [ids.target]: state('0', '2026-12-08T08:00:00Z', { unit_of_measurement: '°C' }),
+    [ids.vacation]: state('off', old),
+    [ids.timer]: state('0', '2026-12-07T15:00:00Z'),
   };
 }
 
@@ -193,6 +231,7 @@ function setup({ device = MASTER, config = {}, answer, shedding = 'on' } = {}) {
 
 const DAY_KEYS = ['2026-12-08', '2026-12-07', '2026-12-06'].map((d) => String(Date.parse(`${d}T00:00:00Z`)));
 const [TODAY, MON, SUN] = DAY_KEYS;
+const count = (text, pattern) => [...text.matchAll(pattern)].length;
 
 afterEach(() => mock.timers.reset());
 
@@ -250,7 +289,7 @@ test('the editor picks the geyser from ezGeyser devices first; the picker presel
   assert.equal(typeof card.getCardSize(), 'number');
 });
 
-test('loads the history once, then shows the header, badge, three days and the total', async () => {
+test('loads the history once, then shows the header, badge, three day rows, axis, legend and total', async () => {
   const t = setup();
   assert.match(t.html(), /Loading the last 3 days/);
   assert.equal(t.calls.length, 1);
@@ -260,44 +299,83 @@ test('loads the history once, then shows the header, badge, three days and the t
     MASTER.ids.failed_ignitions,
     MASTER.ids.burner_left,
     MASTER.ids.burner_right,
+    MASTER.ids.element_1,
+    MASTER.ids.element_2,
+    MASTER.ids.target,
+    MASTER.ids.vacation,
+    MASTER.ids.timer,
   ]);
   await flush();
   const html = t.html();
   assert.match(html, /<h2 class="title">Gas load shedding<\/h2>/);
   assert.match(html, />Ground Flr - Master bath</);
+  // The amber badge stays on the card (an owner decision); the history window has none.
   assert.match(
     html,
     /<span class="badge" role="img" aria-label="Load shedding" title="Load shedding"><svg[^>]*aria-hidden="true"><path d="M12 10\.941[^"]*M4 4l16 16"\/><\/svg>/,
   );
   assert.match(html, /<span>Load shedding<\/span>/);
+  // Each day: its line (the day, its waiting and the chevron) above its strip, inside one button.
   assert.deepEqual(
-    [...html.matchAll(/class="day-label[^"]*">([^<]+)</g)].map((m) => m[1]),
-    ['Today', 'Mon 7', 'Sun 6'],
+    [...html.matchAll(/<span class="day-label[^"]*">([^<]+)<\/span><span class="day-waited">([^<]+)</g)].map((m) =>
+      m.slice(1).join(' · '),
+    ),
+    ['Today · Waited 42 min', 'Mon 7 · Waited 1 h 37 m', 'Sun 6 · No waiting'],
   );
   assert.match(html, /class="day-label today">Today</);
-  // Real buttons, closed at first, each naming its list and saying the day in words.
   const buttons = [...html.matchAll(/<button type="button" class="day-button"[^>]*>/g)].map((m) => m[0]);
   assert.equal(buttons.length, 3);
   for (const [i, key] of DAY_KEYS.entries()) {
     assert.match(buttons[i], new RegExp(`data-day="${key}" aria-expanded="false" aria-controls="episodes-${key}"`));
   }
-  assert.match(buttons[0], /aria-label="Today, 2 load shedding episodes, 42 minutes without gas"/);
-  assert.match(buttons[2], /aria-label="Sun 6, no load shedding"/);
-  assert.equal([...html.matchAll(/<div class="episodes" id="episodes-\d+" hidden>/g)].length, 3);
-  assert.equal([...html.matchAll(/<span class="strip" aria-hidden="true">/g)].length, 3);
-  // Today's strip: the now marker at 10:13 and the future hatched, an ongoing band and the lit dot.
-  assert.match(html, /<span class="future" style="width: 57\.43%"><\/span>/);
-  assert.match(html, /<span class="now" style="left: 42\.57%"><\/span>/);
-  assert.match(html, /<span class="band ongoing" style="left: 40\.35%; width: [\d.]+%"><\/span>/);
-  assert.match(html, /<span class="dot" style="left: 29\.03%"><\/span>/);
-  assert.match(html, /<div class="axis" aria-hidden="true">.*>12 AM<.*>6 AM<.*>Noon<.*>6 PM<.*>12 AM</);
-  assert.match(html, /<div class="total"><strong>2 h 19 min<\/strong> without gas · 3 days<\/div>/);
-  // The footer's History button opens the details window.
+  assert.match(buttons[1], /aria-label="Mon 7: waited 1 hour 37 minutes for gas, gas 40 minutes, electric 35 minutes"/);
+  assert.match(buttons[2], /aria-label="Sun 6: no waiting for gas, gas none, electric none"/);
+  assert.match(
+    html,
+    /<span class="day-line"><span class="day-label today">Today<\/span><span class="day-waited">Waited 42 min<\/span><svg class="chevron"[^>]*><path d="M6 9l6 6l6-6"\/><\/svg><\/span><span class="strip" aria-hidden="true">/,
+  );
+  assert.equal(count(html, /<div class="episodes" id="episodes-\d+" hidden>/g), 3);
+  assert.equal(count(html, /<span class="strip" aria-hidden="true">/g), 3);
+  // The strips: the whole day, the grid at 6 AM, noon and 6 PM, then the layers back to front.
+  const strips = html.split('<span class="strip" aria-hidden="true">').slice(1);
+  const today = strips[0].split('</button>')[0];
+  const monday = strips[1].split('</button>')[0];
+  assert.match(
+    today,
+    /^<span class="band schedule" style="left: 25\.00%; width: 8\.33%"><\/span><span class="grid" style="left: 25%"><\/span><span class="grid" style="left: 50%"><\/span><span class="grid" style="left: 75%"><\/span><span class="wait"/,
+  );
+  assert.match(today, /<span class="tick" style="left: 28\.33%"><\/span>/);
+  assert.match(today, /<span class="gas" style="left: 29\.03%; width: [\d.]+%"><\/span>/);
+  assert.match(
+    today,
+    /<span class="veil" style="left: 42\.57%; width: 57\.43%"><\/span><span class="now" style="left: 42\.57%"><\/span><\/span>$/,
+  );
+  assert.match(
+    monday,
+    /<span class="band schedule" style="left: 91\.67%; width: 6\.25%"><\/span><span class="band timer" style="left: 58\.33%; width: 4\.17%"><\/span>/,
+  );
+  assert.match(monday, /<span class="electric" style="left: 94\.10%; width: 2\.43%"><\/span>/);
+  assert.doesNotMatch(monday, /class="veil"|class="now"/);
+  assert.match(
+    html,
+    /<div class="axis" aria-hidden="true"><span class="axis-start" style="left: 0">12 AM<\/span><span class="minor" style="left: 25%">6 AM<\/span><span style="left: 50%">Noon<\/span><span class="minor" style="left: 75%">6 PM<\/span><span class="axis-end" style="left: 100%">12 AM<\/span><\/div>/,
+  );
+  assert.deepEqual(
+    [
+      ...html
+        .split('<div class="legend">')[1]
+        .split('</div>')[0]
+        .matchAll(/<\/span>([^<]+)<\/span>/g),
+    ].map((m) => m[1]),
+    ['Schedule', 'Timer', 'Gas', 'Electric', 'Waiting · a line per failed try'],
+  );
+  assert.match(html, /<div class="total"><strong>2 h 19 m<\/strong> without gas · 3 days<\/div>/);
+  // The footer's History button opens the history window.
   assert.match(
     html,
     /<div class="footer"><div class="total">.*<\/div><button type="button" class="history-button" data-action="history" aria-haspopup="dialog">History<svg class="history-icon"[^>]*><path d="M9 6l6 6l-6 6"\/><\/svg><\/button><\/div><\/div>$/,
   );
-  assert.equal(t.card.dark, false);
+  assert.deepEqual(t.card.attributes, { dark: false, auto: true });
 });
 
 test('one day opens at a time; tapping it again closes it; keyboard focus stays on its button', async () => {
@@ -309,6 +387,7 @@ test('one day opens at a time; tapping it again closes it; keyboard focus stays 
   t.tap(TODAY);
   assert.deepEqual(expanded(), ['true', 'false', 'false']);
   assert.deepEqual(open(), [TODAY]);
+  assert.match(t.html(), /class="day-waited">Waited 42 min<\/span><svg class="chevron"[^>]*><path d="M6 15l6-6l6 6"/);
   const today = t.html().split(`id="episodes-${TODAY}"`)[1].split('</div></div><div class="day">')[0];
   assert.match(today, /<div class="range">9:41 AM – now<\/div><div class="summary">3 tries so far · all failed</);
   assert.match(today, /<div class="duration">32 min<\/div><span class="outcome ongoing"><svg[^>]*>.*<\/svg>Ongoing/);
@@ -318,7 +397,7 @@ test('one day opens at a time; tapping it again closes it; keyboard focus stays 
   t.tap(MON);
   assert.deepEqual(expanded(), ['false', 'true', 'false']);
   assert.match(t.html(), /10:05 – 11:12 PM<\/div><div class="summary">7 tries · all failed</);
-  assert.match(t.html(), /1 h 7 min<\/div><span class="outcome stopped">.*Stopped trying/);
+  assert.match(t.html(), /1 h 7 m<\/div><span class="outcome stopped">.*Stopped trying/);
   t.tap(MON);
   assert.deepEqual(expanded(), ['false', 'false', 'false']);
   t.tap(SUN);
@@ -332,7 +411,7 @@ test('one day opens at a time; tapping it again closes it; keyboard focus stays 
   assert.equal(t.card.haCard.focused, `[data-day="${SUN}"]`);
 });
 
-test('renders only when what it shows changed; follows live states and the dark theme', async () => {
+test('renders only when what it shows changed; follows live states and the theme option', async () => {
   const t = setup({ shedding: 'off' });
   await flush();
   assert.doesNotMatch(t.html(), /class="badge"/);
@@ -350,10 +429,13 @@ test('renders only when what it shows changed; follows live states and the dark 
   assert.match(t.html(), /<span>Load shedding<\/span>/);
   assert.equal(t.calls.length, 1, 'live states need no new fetch');
 
+  // Auto follows Home Assistant's dark mode and its theme's colours; light and dark keep the design's own.
   t.card.hass = { ...t.hass, themes: { darkMode: true } };
-  assert.equal(t.card.dark, true);
+  assert.deepEqual(t.card.attributes, { dark: true, auto: true });
   t.card.setConfig({ device_id: 'master-device', theme: 'light' });
-  assert.equal(t.card.dark, false);
+  assert.deepEqual(t.card.attributes, { dark: false, auto: false });
+  t.card.setConfig({ device_id: 'master-device', theme: 'dark' });
+  assert.deepEqual(t.card.attributes, { dark: true, auto: false });
 });
 
 test('missing entities explain the version or disabled entities, without a fetch', () => {
@@ -364,6 +446,16 @@ test('missing entities explain the version or disabled entities, without a fetch
   assert.match(t.html(), /disabled/);
   assert.equal(t.calls.length, 0);
   assert.doesNotMatch(t.html(), /class="days"/);
+});
+
+test('a geyser without the element, target, vacation and timer entities still shows its waiting and gas', async () => {
+  const bare = geyser('bare-device', 'bare', ['element_1', 'element_2', 'target', 'vacation', 'timer']);
+  const t = setup({ device: bare, config: { device_id: 'bare-device' } });
+  t.card.hass = { ...t.hass, entities: { ...t.hass.entities, ...bare.entities } };
+  await flush();
+  assert.equal(t.calls[t.calls.length - 1].entity_ids.length, 4);
+  assert.match(t.html(), /class="day-waited">Waited 42 min</);
+  assert.doesNotMatch(t.html(), /class="band|class="electric"/);
 });
 
 test('a failed history request says the history is unavailable', async () => {
@@ -393,7 +485,7 @@ test('a reply for the previous geyser is dropped after the device changes', asyn
   pending[1].resolve({});
   await flush();
   assert.match(t.html(), /No load shedding · 3 days/);
-  assert.doesNotMatch(t.html(), /class="band/);
+  assert.doesNotMatch(t.html(), /class="wait"/);
 });
 
 test('refetches every 15 minutes, at midnight and on reconnect while connected; clears timers when removed', async () => {
@@ -403,7 +495,7 @@ test('refetches every 15 minutes, at midnight and on reconnect while connected; 
   assert.equal(typeof t.listeners.ready, 'function');
   assert.equal(t.calls.length, 1);
 
-  // The minute tick moves the now marker without a fetch.
+  // The minute tick moves the now line without a fetch.
   mock.timers.tick(60 * 1000);
   assert.match(t.html(), /<span class="now" style="left: 42\.64%">/);
   assert.equal(t.calls.length, 1);
@@ -432,16 +524,11 @@ test('refetches every 15 minutes, at midnight and on reconnect while connected; 
   assert.equal(t.card.haCard.writes, writes);
 });
 
-// The details window
+// The history window
 
 // A click target inside a window: closest() finds it for its own data attributes, e.g. hit({ 'data-preset': 'month' }).
 function hit(attributes, more = {}) {
-  const dataset = Object.fromEntries(
-    Object.entries(attributes).map(([name, value]) => [
-      name.replace(/^data-/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase()),
-      value,
-    ]),
-  );
+  const dataset = Object.fromEntries(Object.entries(attributes).map(([name, value]) => [camel(name), value]));
   const element = { dataset, ...more };
   return {
     ...element,
@@ -452,7 +539,7 @@ function hit(attributes, more = {}) {
   };
 }
 
-// Opens the details window from the footer, after the overview loaded.
+// Opens the history window from the footer, after the overview loaded.
 async function openWindow(options) {
   const t = setup(options);
   await flush();
@@ -463,21 +550,21 @@ async function openWindow(options) {
   return { ...t, click, controls, content };
 }
 
-// `count` lit 10-minute episodes at noon, one a day back from today (Dec 8), each one failed try then a flame.
-function everyDay({ ids }, count) {
+// `count` lit 10-minute episodes at 8 AM, one a day back from today (Dec 8), each one failed try then a flame.
+function everyDay({ ids }, days) {
   const shedding = [{ s: 'off', lu: at('2026-10-01T00:00:00Z') }];
   const burner = [{ s: 'off', lu: at('2026-10-01T00:00:00Z') }];
-  for (let i = count - 1; i >= 0; i--) {
-    const noon = Date.parse('2026-12-08T08:00:00Z') - i * 86400000;
-    shedding.push({ s: 'on', lu: noon / 1000 }, { s: 'off', lu: noon / 1000 + 600 });
-    burner.push({ s: 'on', lu: noon / 1000 + 601 }, { s: 'off', lu: noon / 1000 + 1800 });
+  for (let i = days - 1; i >= 0; i--) {
+    const morning = Date.parse('2026-12-08T08:00:00Z') - i * 86400000;
+    shedding.push({ s: 'on', lu: morning / 1000 }, { s: 'off', lu: morning / 1000 + 600 });
+    burner.push({ s: 'on', lu: morning / 1000 + 601 }, { s: 'off', lu: morning / 1000 + 1800 });
   }
   return { [ids.load_shedding]: shedding, [ids.burner_left]: burner, [ids.burner_right]: burner.slice(0, 1) };
 }
 
 const WEEK_START = '2026-12-01T18:00:00.000Z'; // Dec 2 midnight, less the 6 hours lookback.
 
-test('History opens the full-screen window on 7 days: loading, then the tiles, strips, legend and episodes', async () => {
+test('History opens the full-screen window on 7 days: loading, then the totals, By day and the episodes', async () => {
   let reply;
   const t = await openWindow({
     answer: (message, n) => (n === 1 ? Promise.resolve(history(MASTER)) : new Promise((resolve) => (reply = resolve))),
@@ -486,6 +573,7 @@ test('History opens the full-screen window on 7 days: loading, then the tiles, s
   assert.equal(t.calls.length, 2, 'its own fetch');
   assert.equal(t.calls[1].start_time, WEEK_START);
   assert.equal(t.calls[1].end_time, new Date(NOW).toISOString());
+  assert.equal(t.calls[1].entity_ids.length, 9);
   assert.match(t.content(), /<p class="window-message" role="status">Loading the history…<\/p>/);
   const controls = t.controls();
   assert.match(controls, /<h2 class="title" id="history-title">Gas load shedding<\/h2>/);
@@ -515,45 +603,84 @@ test('History opens the full-screen window on 7 days: loading, then the tiles, s
   reply(history(MASTER));
   await flush();
   const content = t.content();
-  assert.match(content, /<span class="notice-title">History starts Sat, Dec 5\.<\/span> Older days/);
+  assert.match(
+    content,
+    /^<div class="notice"><svg[^>]*>.*<\/svg><div><span class="notice-title">History starts Sat, Dec 5\.<\/span> /,
+  );
   assert.deepEqual(
     [
       ...content.matchAll(
         /<div class="tile-label">([^<]+)<\/div><div class="tile-value">([^<]+)<\/div><div class="tile-sub">([^<]+)</g,
       ),
-    ].map((m) => m.slice(1)),
-    [
-      ['Episodes', '4', '1 ongoing'],
-      ['Tries', '16', '14 failed · 2 lit'],
-      ['Without gas', '2 h 19 min', 'since Dec 5'],
-      ['Longest', '1 h 7 min', 'Mon, Dec 7'],
-    ],
+    ].map((m) => m[1]),
+    ['Episodes', 'Tries', 'Without gas', 'Longest'],
   );
-  assert.deepEqual(
-    [...content.matchAll(/<span class="strip-day[^"]*">([^<]+)<\/span>.*?<span class="strip-tries">([^<]+)</g)].map(
-      (m) => m.slice(1).join(' '),
-    ),
-    ['Today 5 tries', 'Mon 7 11 tries', 'Sun 6 —', 'Sat 5 —', 'Fri 4 —', 'Thu 3 —', 'Wed 2 —'],
+  assert.match(content, /<div class="tile-value">4<\/div><div class="tile-sub">1 ongoing</);
+  // By day: the title and the summary sentence, the Show control (closed), the legend, the axis and the days.
+  const byDay = content.split('<section class="by-day" aria-labelledby="by-day-title">')[1].split('</section>')[0];
+  assert.match(
+    byDay,
+    /^<div class="section-head"><h3 class="section-title" id="by-day-title">By day<\/h3><div class="summary-sentence">Waited for gas on 2 of 4 days · [^<]+<\/div><\/div><div class="window-select"><span class="show-label">Show<\/span><div class="select" data-select><button type="button" class="select-button" data-menu data-key="menu" aria-haspopup="listbox" aria-expanded="false"><span class="window-key whole"><\/span><span class="select-label">Whole day<\/span>/,
+  );
+  assert.doesNotMatch(byDay, /role="listbox"/);
+  assert.match(
+    byDay,
+    /<div class="legend">.*Schedule.*Timer.*Gas.*Electric.*<span>Waiting for gas<span class="legend-more"> · a mark per failed try<\/span><\/span>/,
   );
   assert.match(
-    content,
-    /<div class="strip-row" role="img" aria-label="Today, 2 load shedding episodes, 42 minutes without gas, 5 tries">/,
+    byDay,
+    /<div class="plot"><div class="gutter"><div class="time-axis" aria-hidden="true"><span style="left: 0\.00%; transform: translateX\(0\)">12 AM<\/span>/,
   );
-  assert.match(content, /<span class="now" style="left: 42\.57%">/);
-  assert.match(content, /<div class="legend">.*Without gas.*Flame lit.*swatch-ongoing"><\/span>Ongoing<\/span><\/div>/);
+  assert.match(byDay, /<span class="minor" style="left: [\d.]+%; transform: translateX\(-50%\)">3 AM<\/span>/);
+  // A strip per day with history, newest first, its name and figures on a line above it; then the days without.
+  assert.deepEqual(
+    [
+      ...byDay.matchAll(
+        /<div class="day-row" role="img" aria-label="([^"]+)"><div class="day-line"><span class="day-name[^"]*">([^<]+)</g,
+      ),
+    ].map((m) => m[2]),
+    ['Today', 'Mon 7', 'Sun 6', 'Sat 5'],
+  );
+  assert.match(
+    byDay,
+    /aria-label="Mon 7: waited 1 hour 37 minutes for gas, gas 40 minutes, electric 35 minutes"><div class="day-line"><span class="day-name">Mon 7<\/span><span class="day-stats"><span class="stat-wait">Waited 1 h 37 m<\/span><span class="stat"><span class="stat-key gas"><\/span>40 min<\/span><span class="stat"><span class="stat-key electric"><\/span>35 min<\/span><\/span><\/div><span class="strip" aria-hidden="true"><span class="band schedule"/,
+  );
+  assert.match(
+    byDay,
+    /<span class="day-name">Sun 6<\/span><span class="day-stats"><span class="stat-wait none">No waiting<\/span><span class="stat none"><span class="stat-key gas"><\/span>—<\/span>/,
+  );
+  assert.match(byDay, /<div class="no-history"><span>No history before Sat, Dec 5<\/span><\/div><\/div><\/div>/);
+  assert.doesNotMatch(byDay, /class="scroll-note"|by-day scrolling/);
+  // The zoom bar, on the whole day.
+  assert.match(
+    byDay,
+    /<div class="zoom"><div class="zoom-head"><div class="zoom-hint"><span class="zoom-word">Zoom<\/span><span class="zoom-more"> · drag the ends to resize, the middle to move<\/span><\/div><div class="zoom-label">Whole day<\/div><\/div><div class="gutter"><div class="zoom-bar" role="slider" tabindex="0" data-zoom-bar data-key="zoom-bar" aria-label="Time of day shown" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="0" aria-valuetext="Whole day">/,
+  );
+  assert.match(byDay, /<span class="mini-schedule" style="left: [\d.]+%; width: [\d.]+%; opacity: [\d.]+"><\/span>/);
+  assert.match(byDay, /<span class="mini-heat" style="left: [\d.]+%; opacity: [\d.]+"><\/span>/);
+  assert.match(
+    byDay,
+    /<span class="zoom-window" style="left: 0\.00%; width: 100\.00%"><span class="zoom-handle start"><\/span><span class="zoom-handle end"><\/span><\/span><\/div><div class="zoom-axis" aria-hidden="true"><span class="axis-start">12 AM<\/span>/,
+  );
+  // Episodes: newest first, no zoom chip on the whole day.
+  const list = content.split('<section class="episode-list" aria-labelledby="episodes-title">')[1];
+  assert.match(
+    list,
+    /^<div class="list-head"><div class="list-title"><h3 class="section-title" id="episodes-title">Episodes<\/h3><\/div><div class="list-note">Newest first<\/div><\/div><div class="episode-grid limited">/,
+  );
   const rows = [
-    ...content.matchAll(/<button type="button" class="episode-row" data-episode="(\d+)"[^>]*aria-haspopup="dialog">/g),
+    ...list.matchAll(/<button type="button" class="episode-row" data-episode="(\d+)"[^>]*aria-haspopup="dialog">/g),
   ];
   assert.equal(rows.length, 4);
   assert.match(
-    content,
-    /<span class="episode-when">Today<span class="episode-inline"> · 9:41 AM – now<\/span><\/span><span class="episode-time">9:41 AM – now<\/span><span class="episode-summary">3 tries so far · all failed</,
+    list,
+    /<span class="episode-when">Today<span class="episode-inline"> · 9:41 AM – now<\/span><\/span><span class="episode-time">9:41 AM – now<\/span><span class="episode-tries">3 tries so far · all failed<\/span>/,
   );
   assert.match(
-    content,
-    /Mon, Dec 7<span class="episode-inline"> · 10:05 – 11:12 PM<.*1 h 7 min<\/span><span class="outcome stopped">/,
+    list,
+    /Mon, Dec 7<span class="episode-inline"> · 10:05 – 11:12 PM<.*1 h 7 m<\/span><span class="outcome stopped">/,
   );
-  assert.doesNotMatch(content, /Show all/);
+  assert.doesNotMatch(list, /Show all|zoom-chip/);
 });
 
 test('closing the window drops its data and any reply, and puts focus back on the History button', async () => {
@@ -616,50 +743,64 @@ test('presets and arrows fetch their range; a reply for an earlier range is igno
   assert.match(t.controls(), /<div class="range-label">Tue, Dec 8<\/div>/);
 });
 
-test('30 days: bars on a round scale, the date axis, the hatched days without history, and Show all', async () => {
+test('30 days: a strip per day scrolling in a 7-day box, the scroll note, and Show all after 9 episodes', async () => {
   const t = await openWindow({
     shedding: 'off',
-    answer: (message, n) => Promise.resolve(n === 1 ? history(MASTER) : everyDay(MASTER, 8)),
+    answer: (message, n) => Promise.resolve(n === 1 ? history(MASTER) : everyDay(MASTER, 12)),
   });
   t.click({ 'data-preset': 'month' });
   await flush();
   const content = t.content();
-  assert.doesNotMatch(content, /class="strip-row"/);
-  assert.match(content, /<h3 class="section-title">By day<\/h3><div class="section-note">Time without gas<\/div>/);
-  const bars = [
-    ...content.matchAll(/<div class="(bar[^"]*)" style="height: ([\d.]+%)" role="img" aria-label="([^"]+)">/g),
-  ];
-  assert.equal(bars.length, 30);
-  assert.deepEqual(bars[29].slice(1), ['bar', '16.67%', 'Today, 10 minutes without gas']);
+  assert.match(content, /<section class="by-day scrolling" aria-labelledby="by-day-title">/);
+  assert.equal(count(content, /<div class="day-row"/g), 30);
+  assert.match(content, /<div class="day-list" tabindex="0" role="group" aria-label="Days" data-key="day-list">/);
   assert.match(
     content,
-    /<div class="bars-scale" aria-hidden="true"><span style="top: -7px">1 h<\/span><span style="top: 41px">0\.5 h<\/span>/,
+    /<div class="scroll-note"><svg class="scroll-icon"[^>]*>.*?<\/svg>7 of 30 days in view · scroll for older days<\/div>/,
   );
-  assert.match(content, /<div class="bars-axis">.*>Nov 9<.*>Dec 8<\/span><\/div>/);
-  assert.doesNotMatch(content, /class="legend"/, 'the bars have no legend in the design');
-  // Six episodes, then the rest on request; focus moves to the first newly shown one.
-  assert.equal([...content.matchAll(/class="episode-row"/g)].length, 6);
+  assert.doesNotMatch(content, /class="no-history"/);
+  // The first 9 episodes, then the rest on request; focus moves to the first newly shown one.
+  assert.equal(count(content, /class="episode-row"/g), 9);
   assert.match(
     content,
-    /<button type="button" class="show-all" data-show-all data-key="show-all">Show all 8 episodes<\/button>/,
+    /<\/div><button type="button" class="show-all" data-show-all data-key="show-all">Show all 12 episodes<\/button><\/section>$/,
   );
   t.card.shadowRoot.activeElement = { dataset: { key: 'show-all' } };
   t.click({ 'data-show-all': '' });
-  assert.equal([...t.content().matchAll(/class="episode-row"/g)].length, 8);
+  assert.equal(count(t.content(), /class="episode-row"/g), 12);
+  assert.match(t.content(), /<div class="episode-grid">/);
   assert.doesNotMatch(t.content(), /Show all/);
-  assert.match(t.card.content.focused, /^\[data-episode="\d+"\]$/);
+  const keys = [...t.content().matchAll(/data-episode="(\d+)"/g)].map((m) => m[1]);
+  assert.equal(t.card.content.focused, `[data-episode="${keys[9]}"]`);
 
-  // History that starts inside the range: the notice, and those days hatched with "No history".
+  // History that starts inside the range: the notice, and the days without it marked after the oldest day.
   const late = setup(); // Its history starts on Dec 5.
   await flush();
   late.card.haCard.listeners.click({ target: hit({ 'data-action': 'history' }) });
   late.card.window.listeners.click({ target: hit({ 'data-preset': 'month' }) });
   await flush();
   assert.match(late.card.content.html, /<span class="notice-title">History starts Sat, Dec 5\.<\/span>/);
+  assert.match(late.card.content.html, /<div class="no-history"><span>No history before Sat, Dec 5<\/span><\/div>/);
+  assert.doesNotMatch(late.card.content.html, /by-day scrolling/, 'only 4 days have history');
+});
+
+test('narrow: Show all after 5 episodes (the stylesheet hides the rest), and focus on the sixth', async () => {
+  const t = await openWindow({
+    shedding: 'off',
+    answer: (message, n) => Promise.resolve(n === 1 ? history(MASTER) : everyDay(MASTER, 7)),
+  });
+  await flush();
+  // 7 episodes: all in the markup, with a Show all only the narrow layout shows.
+  assert.equal(count(t.content(), /class="episode-row"/g), 7);
   assert.match(
-    late.card.content.html,
-    /<div class="no-history" style="width: calc\(86\.67% - 2px\)" aria-hidden="true"><span>No history<\/span>/,
+    t.content(),
+    /<div class="episode-grid limited">.*<button type="button" class="show-all narrow-only" data-show-all data-key="show-all">Show all 7 episodes<\/button>/,
   );
+  t.card.frame.clientWidth = 300;
+  t.card.shadowRoot.activeElement = { dataset: { key: 'show-all' } };
+  t.click({ 'data-show-all': '' });
+  const keys = [...t.content().matchAll(/data-episode="(\d+)"/g)].map((m) => m[1]);
+  assert.equal(t.card.content.focused, `[data-episode="${keys[5]}"]`);
 });
 
 test('the custom range panel: the dates as typed, Cancel, and Show fetching the range', async () => {
@@ -710,7 +851,7 @@ test('the custom range panel: the dates as typed, Cancel, and Show fetching the 
   assert.match(controls, /aria-label="Next range">/);
 });
 
-test('the episode window: a row opens it; History navigates and closes both; Close returns focus to the row', async () => {
+test('the episode window: a row opens it with During, Electric took over and the tries; × returns focus', async () => {
   const t = await openWindow();
   await flush();
   const key = String(Date.parse('2026-12-07T22:05:00Z'));
@@ -721,37 +862,41 @@ test('the episode window: a row opens it; History navigates and closes both; Clo
     sheet,
     /<h2 class="episode-title" id="episode-title">Load shedding episode<\/h2><div class="episode-subtitle">Ground Flr - Master bath · Mon, Dec 7<\/div>/,
   );
+  assert.deepEqual(
+    [...sheet.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]),
+    ['Started', 'Ended', 'During', 'Lasted', 'Electric took over', 'Tries'],
+  );
   assert.match(sheet, /<dt>Started<\/dt><dd>10:05 PM · first try failed<\/dd>/);
   assert.match(sheet, /<dt>Ended<\/dt><dd>11:12 PM<span class="outcome stopped">.*Stopped trying<\/span><\/dd>/);
-  assert.match(sheet, /<dt>Lasted<\/dt><dd>1 h 7 min<\/dd>/);
-  assert.match(sheet, /<div class="fact with-chips"><dt>Tries<\/dt><dd>7 · all failed<\/dd>/);
-  assert.equal([...sheet.matchAll(/<li class="try failed">/g)].length, 1);
-  assert.match(sheet, /After each failed try the geyser waits 10 minutes/);
   assert.match(
     sheet,
-    /data-episode-history>History<\/button><button type="button" class="tonal-button" data-close-episode>Close</,
+    /<div class="fact keyed"><dt>During<\/dt><dd><span class="fact-key schedule"><\/span>Schedule · 10 – 11:30 PM<\/dd><\/div>/,
   );
+  assert.match(sheet, /<dt>Lasted<\/dt><dd>1 h 7 m<\/dd>/);
+  assert.match(
+    sheet,
+    /<div class="fact keyed"><dt>Electric took over<\/dt><dd><span class="fact-key electric"><\/span>10:35 – 11:10 PM · 35 min<\/dd><\/div>/,
+  );
+  assert.match(sheet, /<div class="fact with-chips"><dt>Tries<\/dt><dd>7 · all failed<\/dd>/);
+  assert.match(sheet, /<ul class="tries" aria-label="Tries"><li class="try failed"><svg class="try-icon"[^>]*>/);
+  assert.match(sheet, /<p class="episode-note">After each failed try the geyser waits 10 minutes/);
+  // Only the × closes it: no History or Close buttons.
+  assert.equal(count(sheet, /<button/g), 1);
+  assert.match(sheet, /<button type="button" class="close-button" data-close-episode aria-label="Close">/);
 
-  // Close (or Esc, which closes the dialog natively): focus goes back to the row.
+  // × (or Esc, which closes the dialog natively): focus goes back to the row.
   t.card.episode.listeners.click({ target: hit({ 'data-close-episode': '' }) });
   assert.equal(t.card.episode.open, false);
   assert.equal(t.card.window.open, true);
   assert.equal(t.card.content.focused, `[data-episode="${key}"]`);
 
-  // History: Home Assistant's History page for the episode, ±15 min; both windows close.
-  t.click({ 'data-episode': key });
-  navigations.length = 0;
-  t.card.episode.listeners.click({ target: hit({ 'data-episode-history': '' }) });
+  // An episode in a timer, without the element: During says the timer, and there is no Electric took over row.
+  t.click({ 'data-episode': String(Date.parse('2026-12-07T14:20:00Z')) });
+  assert.match(t.card.episode.html, /<span class="fact-key timer"><\/span>Timer · 2 – 3 PM</);
+  assert.doesNotMatch(t.card.episode.html, /Electric took over/);
+  // The backdrop closes it too.
+  t.card.episode.listeners.click({ target: t.card.episode });
   assert.equal(t.card.episode.open, false);
-  assert.equal(t.card.window.open, false);
-  const url = new URL(navigations[0], 'http://ha');
-  assert.equal(url.pathname, '/history');
-  assert.equal(
-    url.searchParams.get('entity_id'),
-    [MASTER.ids.load_shedding, MASTER.ids.burner_left, MASTER.ids.burner_right].join(','),
-  );
-  assert.equal(url.searchParams.get('start_date'), '2026-12-07T21:50:00.000Z');
-  assert.equal(navigations[1], 'location-changed');
 });
 
 test('while open: a minute re-renders only a changed part, live states follow today, a refresh every 15 minutes', async () => {
@@ -761,7 +906,7 @@ test('while open: a minute re-renders only a changed part, live states follow to
   const writes = { controls: t.card.controls.writes, content: t.card.content.writes };
   t.card.hass = { ...t.hass, states: { ...t.hass.states } };
   assert.equal(t.card.content.writes, writes.content, 'an unrelated update writes nothing');
-  // The next minute moves the now marker and the ongoing duration; the controls stay as they are.
+  // The next minute moves the now line and the ongoing duration; the controls stay as they are.
   mock.timers.tick(60 * 1000);
   assert.equal(t.card.controls.writes, writes.controls);
   assert.equal(t.card.content.writes, writes.content + 1);
@@ -794,42 +939,142 @@ test('the window says when its history is unavailable', async () => {
   assert.match(t.controls(), /class="presets"/, 'the range can still change');
 });
 
-test('the layout follows the window width: wide from 720 px, narrow under 360 px', async () => {
-  const t = await openWindow();
+test('a range with history but no load shedding keeps the graph; the empty state replaces the totals and the list', async () => {
+  const t = await openWindow({
+    shedding: 'off',
+    answer: (message, n) => Promise.resolve(n === 1 ? history(MASTER) : everyDay(MASTER, 0)),
+  });
   await flush();
-  const style = t.card.shadowRoot.innerHTML;
-  assert.match(style, /<dialog class="history" aria-labelledby="history-title">/);
-  assert.match(style, /<dialog class="episode-window" aria-labelledby="episode-title">/);
-  assert.match(style, /\.frame \{\s*container: history \/ inline-size;\s*max-width: 1200px;/);
-  const wide = style.split('@container history (min-width: 720px) {')[1].split('\n}\n')[0];
-  // Wide: the presets on the left and the range arrows on the right of one row, wrapping when tight.
-  assert.match(wide, /\.range-picker \{\s*flex-direction: row;\s*flex-wrap: wrap;[^}]*justify-content: space-between;/);
-  assert.match(wide, /\.presets \{\s*flex: 0 1 440px;\s*min-width: 280px;/);
-  assert.match(wide, /\.stepper \{\s*flex: none;\s*min-width: 260px;/);
-  assert.match(style, /\.close-button \{\s*flex: none;\s*width: 44px;\s*height: 44px;\s*margin-right: -10px;/);
-  assert.match(wide, /\.tiles \{\s*flex: 1 1 100%;\s*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\)/);
-  assert.match(wide, /\.chart \{\s*flex: 1\.4 1 440px;/);
-  assert.match(wide, /\.episode-list \{\s*flex: 1 1 340px;/);
-  const narrow = style.split('@container history (max-width: 359px) {')[1].split('\n}\n')[0];
-  assert.match(narrow, /\.episode-inline, \.hours-end-label \{\s*display: none;/);
-  assert.match(narrow, /\.episode-time \{\s*display: block;/);
-  assert.match(narrow, /\.tile-value \{\s*font-size: 18px;/);
-  assert.match(narrow, /\.strip-day, \.hours-start \{\s*width: 44px;/);
-  // The markup holds both row forms and both axis ends; the stylesheet picks.
-  assert.match(t.content(), /class="episode-inline"/);
-  assert.match(t.content(), /class="episode-time"/);
-  assert.equal([...t.content().matchAll(/class="hours-end-label"/g)].length, 2);
+  const content = t.content();
+  assert.match(
+    content,
+    /<div class="empty-state"><div class="empty-icon"><svg class="empty-flame"[^>]*>.*?<\/svg><\/div><div class="empty-words"><div class="empty-title">No gas load shedding<\/div><div class="empty-text">No failed ignitions from Wed, Dec 2 to Tue, Dec 8\.<\/div><\/div><\/div>/,
+  );
+  assert.doesNotMatch(content, /class="tiles"|class="episode-list"/);
+  assert.equal(count(content, /<div class="day-row"/g), 7);
+  assert.match(content, /<div class="summary-sentence">No waiting for gas<\/div>/);
+  assert.match(content, /data-zoom-bar/);
 });
 
-// The time-of-day filter
+// The Show menu
 
-// The slider over the strips as the fake content finds it: `width` pixels wide from x = 100.
-function withSlider(t, width = 720) {
+const OPTION = (key, from, to) => ({
+  'data-option': key,
+  'data-from': String(from),
+  'data-to': String(to),
+  'data-select': '',
+});
+
+test('the Show menu: opens as a listbox of grouped windows, a pick zooms and closes it, Escape and a click outside close it', async () => {
+  const t = await openWindow();
+  await flush();
+  t.card.shadowRoot.activeElement = { dataset: { key: 'menu' } };
+  t.click({ 'data-menu': '', 'data-select': '' });
+  let content = t.content();
+  assert.match(
+    content,
+    /data-menu data-key="menu" aria-haspopup="listbox" aria-expanded="true" aria-controls="zoom-menu">.*?M6 15l6-6l6 6/,
+  );
+  const menu = content.split(
+    '<div class="menu" id="zoom-menu" role="listbox" aria-label="Part of the day to show">',
+  )[1];
+  assert.ok(menu, 'the listbox is open');
+  assert.deepEqual(
+    [
+      ...menu.matchAll(
+        /role="option" aria-selected="(\w+)" data-option="([\w-]+)"[^>]*>.*?<span class="option-label">([^<]+)<\/span><span class="option-note">([^<]*)</g,
+      ),
+    ].map((m) => m.slice(1).join(' ')),
+    [
+      'true whole Whole day 24 hours',
+      'false schedule-360-480 6 – 8 AM Today',
+      'false schedule-1320-1410 10 – 11:30 PM Mon 7',
+      'false timer-840-900 2 – 3 PM Mon 7',
+    ],
+  );
+  assert.match(
+    menu,
+    /<div class="option-group" role="group" aria-labelledby="menu-head-1"><div class="menu-head" id="menu-head-1">Schedule windows<\/div>/,
+  );
+  assert.match(menu, /<div class="menu-head" id="menu-head-2">Timer windows<\/div>/);
+  assert.match(menu, /<span class="window-key schedule"><\/span>/);
+  assert.equal(t.card.content.focused, '[data-option][aria-selected="true"]', 'focus on the chosen option');
+
+  // The arrows move through the options.
+  const key = (name, attributes) => {
+    const event = { key: name, preventDefault: () => (event.prevented = true), target: hit(attributes) };
+    t.card.window.listeners.keydown(event);
+    return event;
+  };
+  assert.equal(key('ArrowDown', { 'data-option': 'whole' }).prevented, true);
+  assert.equal(t.card.content.focused, '[data-option="schedule-360-480"]');
+  key('End', { 'data-option': 'whole' });
+  assert.equal(t.card.content.focused, '[data-option="timer-840-900"]');
+
+  // Escape closes the menu, not the window, and focus goes back to the Show control; the dialog's cancel is stopped.
+  const escape = key('Escape', { 'data-option': 'whole' });
+  assert.equal(escape.prevented, true);
+  assert.equal(t.card.window.open, true);
+  assert.match(t.content(), /aria-expanded="false"/);
+  assert.doesNotMatch(t.content(), /role="listbox"/);
+  assert.equal(t.card.content.focused, '[data-key="menu"]');
+  t.click({ 'data-menu': '', 'data-select': '' });
+  const cancel = { preventDefault: () => (cancel.prevented = true) };
+  t.card.window.listeners.cancel(cancel);
+  assert.equal(cancel.prevented, true);
+  assert.doesNotMatch(t.content(), /role="listbox"/);
+  // With the menu closed, Escape and cancel are the window's.
+  const closed = { preventDefault: () => (closed.prevented = true) };
+  t.card.window.listeners.cancel(closed);
+  assert.equal(closed.prevented, undefined);
+  assert.equal(key('Escape', {}).prevented, undefined);
+
+  // A click outside it closes it, and still does what it does.
+  t.click({ 'data-menu': '', 'data-select': '' });
+  t.click({ 'data-legend': '' });
+  assert.doesNotMatch(t.content(), /role="listbox"/);
+  t.click({ 'data-menu': '', 'data-select': '' });
+  t.click({ 'data-preset': 'today' });
+  assert.doesNotMatch(t.content(), /role="listbox"/);
+  assert.match(t.controls(), /data-preset="today"[^>]*aria-pressed="true"/);
+  t.click({ 'data-preset': 'week' });
+  await flush();
+
+  // A pick: the menu closes, the Show control names the type and the window, and every strip zooms to it.
+  t.click({ 'data-menu': '', 'data-select': '' });
+  t.card.shadowRoot.activeElement = { dataset: { key: 'option-schedule-1320-1410' } };
+  t.click(OPTION('schedule-1320-1410', 1320, 1410));
+  content = t.content();
+  assert.doesNotMatch(content, /role="listbox"/);
+  assert.equal(t.card.content.focused, '[data-key="menu"]');
+  assert.match(
+    content,
+    /aria-expanded="false"><span class="window-key schedule"><\/span><span class="select-kind">Schedule<\/span><span class="select-label">10 – 11:30 PM<\/span>/,
+  );
+  assert.match(content, /<div class="zoom-label">10 – 11:30 PM · 1 h 30 m<\/div>/);
+  assert.match(content, /aria-valuenow="1320" aria-valuetext="[^"]+"/);
+  assert.match(content, /<span class="zoom-window" style="left: 91\.67%; width: 6\.25%">/);
+  // Monday's waiting inside the window, and the episodes in it only, under the zoom chip.
+  assert.match(
+    content,
+    /<span class="day-name">Mon 7<\/span><span class="day-stats"><span class="stat-wait">Waited 1 h 7 m<\/span>/,
+  );
+  assert.match(
+    content,
+    /<h3 class="section-title" id="episodes-title">Episodes<\/h3><button type="button" class="zoom-chip" data-clear-zoom data-key="clear-zoom" aria-label="Show episodes from the whole day">10 – 11:30 PM<svg class="zoom-chip-icon"[^>]*>.*?<\/svg><\/button><\/div><div class="list-note">1 of 4 · newest first<\/div>/,
+  );
+  assert.equal(count(content, /class="episode-row"/g), 1);
+  // The tiles stay the whole range's.
+  assert.match(content, /<div class="tile-value">4<\/div>/);
+});
+
+// The zoom bar as the fake content finds it: `width` pixels wide from x = 100.
+function withBar(t, width = 720) {
   const content = t.card.content;
   const find = content.querySelector.bind(content);
   content.querySelector = (selector) =>
-    selector === '[data-time-filter]'
-      ? content.html.includes('data-time-filter')
+    selector === '[data-zoom-bar]'
+      ? content.html.includes('data-zoom-bar')
         ? { getBoundingClientRect: () => ({ left: 100, width }) }
         : null
       : find(selector);
@@ -843,8 +1088,8 @@ function withSlider(t, width = 720) {
       preventDefault: () => (event.prevented = true),
       target: {
         closest: (selector) =>
-          selector === '[data-time-filter]'
-            ? { focus: () => (t.focusedSlider = true), getBoundingClientRect: () => ({ left: 100, width }) }
+          selector === '[data-zoom-bar]'
+            ? { focus: () => (t.focusedBar = true), getBoundingClientRect: () => ({ left: 100, width }) }
             : null,
       },
       ...more,
@@ -858,7 +1103,7 @@ function withSlider(t, width = 720) {
       shiftKey,
       prevented: false,
       preventDefault: () => (event.prevented = true),
-      target: { closest: (selector) => (selector === '[data-time-filter]' ? {} : null) },
+      target: { closest: (selector) => (selector === '[data-zoom-bar]' ? {} : null) },
     };
     t.card.window.listeners.keydown(event);
     return event;
@@ -866,173 +1111,169 @@ function withSlider(t, width = 720) {
   return { pointer, key };
 }
 
-const valueText = (content) => /aria-valuetext="([^"]+)"/.exec(content)?.[1].replace(/ /g, ' ');
+const zoomOf = (content) => {
+  const window = /<span class="zoom-window" style="left: ([\d.]+)%; width: ([\d.]+)%">/.exec(content);
+  const from = Math.round((Number(window[1]) / 100) * 1440);
+  return [from, from + Math.round((Number(window[2]) / 100) * 1440)];
+};
 
-test('the strips have the time-of-day slider and the hint; bars have neither', async () => {
+test('the zoom bar: drag an end to resize, the middle to move, elsewhere for a new window; the pointer stays captured', async () => {
   const t = await openWindow();
   await flush();
-  const content = t.content();
-  assert.match(
-    content,
-    /<div class="filter-head"><span class="filter-hint"><svg class="filter-hint-icon"[^>]*><path d="M4 12h16M7 9l-3 3l3 3M17 9l3 3l-3 3"\/><\/svg>Drag across the days to filter by time of day<\/span><\/div>/,
-  );
-  assert.match(
-    content,
-    /<div class="filter-rows">(<div class="strip-row".*?<\/div>){7}<div class="filter-area" role="slider" tabindex="0" data-time-filter data-key="time-filter" aria-label="Time of day filter" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="0" aria-valuetext="No time filter"><\/div><\/div><div class="hours"/,
-  );
-  assert.match(content, /<div class="section-note">Newest first<\/div>/);
-  assert.doesNotMatch(content, /Filtered time|filter-window|filter-chip|filter-summary/);
-  t.click({ 'data-preset': 'month' });
-  await flush();
-  assert.doesNotMatch(t.content(), /data-time-filter|filter-head/);
-});
-
-test('the keyboard sets the filter: the pill, faded strips, Filtered time, the chip, the summary and the matches', async () => {
-  const t = await openWindow();
-  await flush();
-  const { key } = withSlider(t);
-  // Without a filter Escape is left to the window (it closes), and an arrow starts an hour at noon.
-  assert.equal(key('Escape').prevented, false);
-  assert.equal(key('ArrowRight').prevented, true);
-  assert.equal(valueText(t.content()), 'Showing episodes between 12:00 – 1:00 PM');
-  // On to 9:45 – 11:00 PM: Page Up an hour at a time, then the arrows, then Shift for the end edge.
-  for (let i = 0; i < 9; i++) key('PageUp');
-  key('ArrowRight');
-  key('ArrowRight');
-  key('ArrowRight');
-  key('ArrowRight', true);
-  const content = t.content();
-  assert.equal(valueText(content), 'Showing episodes between 9:45 – 11:00 PM');
-  assert.match(content, /aria-valuenow="1305"/);
-  assert.match(
-    content,
-    /<span class="filter-pill-row" aria-hidden="true"><span style="flex: 0 [\d.]+ 93\.23%"><\/span><span class="filter-pill">9:45 – 11:00 PM<\/span><span style="flex: 0 [\d.]+ 6\.77%"><\/span><\/span>/,
-  );
-  assert.match(
-    content,
-    /<span class="filter-window" style="left: 90\.63%; width: 5\.21%"><span class="filter-handle start"><\/span><span class="filter-handle end"><\/span><\/span>/,
-  );
-  // Only Monday's 10:05 – 11:12 PM is inside: the rest fade, flame dots too.
-  assert.match(content, /<span class="band ongoing dim"/);
-  assert.match(content, /<span class="dot dim" style="left: 29\.03%">/);
-  assert.equal([...content.matchAll(/<span class="band"/g)].length, 1);
-  assert.match(content, /<span class="key"><span class="swatch swatch-filter"><\/span>Filtered time<\/span><\/div>/);
-  assert.match(
-    content,
-    /<button type="button" class="filter-chip" data-clear-filter data-key="clear-filter" aria-label="Clear time filter 9:45 – 11:00 PM">9:45 – 11:00 PM<svg class="filter-chip-icon"/,
-  );
-  assert.doesNotMatch(content, /Newest first/);
-  assert.match(
-    content,
-    /<div class="filter-summary" role="status"><div class="filter-summary-title">1 episode on 1 day<\/div><div class="filter-summary-text">1 h 7 min without gas · started at 10:05 PM<\/div><\/div>/,
-  );
-  assert.deepEqual(
-    [...content.matchAll(/data-episode="(\d+)"/g)].map((m) => Number(m[1])),
-    [Date.parse('2026-12-07T22:05:00Z')],
-  );
-  // The tiles stay the whole range's.
-  assert.match(content, /<div class="tile-value">4<\/div>/);
-  // Escape (or Delete, or Backspace) clears it, and keeps the window open.
-  const escape = key('Escape');
-  assert.equal(escape.prevented, true);
-  assert.equal(t.card.window.open, true);
-  assert.equal(valueText(t.content()), 'No time filter');
-  key('ArrowLeft');
-  assert.equal(key('Delete').prevented, true);
-  key('ArrowLeft');
-  key('Backspace');
-  assert.match(t.content(), /Newest first/);
-  // Keys elsewhere in the window are not the slider's.
-  t.card.window.listeners.keydown({ key: 'ArrowRight', shiftKey: false, target: { closest: () => null } });
-  assert.equal(valueText(t.content()), 'No time filter');
-});
-
-test('a drag sets the filter through re-renders, keeping the pointer and focus; a tap clears it', async () => {
-  const t = await openWindow();
-  await flush();
-  const { pointer } = withSlider(t);
-  // The slider is focused (the card puts focus back on it after each write of the content).
-  t.card.shadowRoot.activeElement = { dataset: { key: 'time-filter' } };
-  const down = pointer('pointerdown', 1237);
+  const { pointer } = withBar(t);
+  const zoom = () => zoomOf(t.content());
+  // The bar is focused (the card puts focus back on it after each write of the content).
+  t.card.shadowRoot.activeElement = { dataset: { key: 'zoom-bar' } };
+  // A new window: nothing until it is 30 minutes long, then snapped to 5 minutes.
+  const down = pointer('pointerdown', 300);
   assert.equal(down.prevented, true);
-  assert.equal(t.focusedSlider, true);
+  assert.equal(t.focusedBar, true);
   assert.equal(t.card.window.captured, 7, 'the window, which stays, captures the pointer');
   const writes = t.card.content.writes;
-  for (let m = 1245; m <= 1352; m += 4) pointer('pointermove', m);
-  assert.ok(t.card.content.writes > writes, 'each change writes the content');
-  assert.equal(t.card.content.focused, '[data-key="time-filter"]');
-  assert.equal(valueText(t.content()), 'Showing episodes between 8:30 – 10:30 PM');
+  pointer('pointermove', 320);
+  assert.deepEqual(zoom(), [0, 1440]);
+  assert.equal(t.card.content.writes, writes);
+  pointer('pointermove', 421);
+  assert.deepEqual(zoom(), [300, 420]);
+  assert.equal(t.card.content.focused, '[data-key="zoom-bar"]');
+  assert.match(t.content(), /<div class="zoom-label">5 – 7 AM · 2 h<\/div>/);
+  assert.match(t.content(), /<span class="select-kind">Custom<\/span><span class="select-label">5 – 7 AM<\/span>/);
+  assert.match(
+    t.content(),
+    /<span class="zoom-shade" style="left: 0; width: 20\.83%"><\/span><span class="zoom-shade" style="left: 29\.17%; right: 0"><\/span>/,
+  );
   // The minute's re-render in the middle of a drag keeps it going.
   mock.timers.tick(60 * 1000);
-  pointer('pointermove', 1380);
-  assert.equal(valueText(t.content()), 'Showing episodes between 8:30 – 11:00 PM');
+  pointer('pointermove', 450);
+  assert.deepEqual(zoom(), [300, 450]);
   // Another pointer is not this drag's.
-  pointer('pointermove', 1440, { pointerId: 8 });
-  pointer('pointerup', 1380);
+  pointer('pointermove', 1000, { pointerId: 8 });
+  pointer('pointerup', 450);
   assert.equal(t.card.window.captured, null);
-  pointer('pointermove', 1100);
-  assert.equal(valueText(t.content()), 'Showing episodes between 8:30 – 11:00 PM', 'no drag after release');
-  // Inside: moves it; at an edge: resizes it.
-  pointer('pointerdown', 1300);
-  pointer('pointermove', 1240);
-  pointer('pointerup', 1240);
-  assert.equal(valueText(t.content()), 'Showing episodes between 7:30 – 10:00 PM');
-  // 1325 is 2.5 px from the end edge (at 1320) on this 720 px axis.
-  pointer('pointerdown', 1325);
-  pointer('pointermove', 1440);
-  pointer('lostpointercapture', 1440);
-  assert.equal(valueText(t.content()), 'Showing episodes between 7:30 PM – 12:00 AM');
-  // A tap outside it clears it; so does a drag under 15 minutes.
-  pointer('pointerdown', 300);
-  pointer('pointerup', 300);
-  assert.equal(valueText(t.content()), 'No time filter');
-  pointer('pointerdown', 300);
-  pointer('pointermove', 305);
-  pointer('pointercancel', 305);
-  assert.equal(valueText(t.content()), 'No time filter');
-  // Not the main button, or not on the slider: no drag.
-  pointer('pointerdown', 600, { button: 2 });
-  pointer('pointermove', 900, { button: 2 });
-  assert.equal(valueText(t.content()), 'No time filter');
+  pointer('pointermove', 900);
+  assert.deepEqual(zoom(), [300, 450], 'no drag after release');
+  // Inside: moves it.
+  pointer('pointerdown', 360);
+  pointer('pointermove', 420);
+  pointer('pointerup', 420);
+  assert.deepEqual(zoom(), [360, 510]);
+  // At an end (within 9 px): resizes it from the other end, never under 30 minutes.
+  pointer('pointerdown', 512);
+  pointer('pointermove', 600);
+  pointer('lostpointercapture', 600);
+  assert.deepEqual(zoom(), [360, 600]);
+  pointer('pointerdown', 600);
+  pointer('pointermove', 370);
+  pointer('pointercancel', 370);
+  assert.deepEqual(zoom(), [360, 390]);
+  // Not the main button, or not on the bar: no drag.
+  pointer('pointerdown', 900, { button: 2 });
+  pointer('pointermove', 1200, { button: 2 });
+  assert.deepEqual(zoom(), [360, 390]);
+  t.card.window.listeners.pointerdown({ pointerId: 9, button: 0, clientX: 300, target: { closest: () => null } });
+  assert.equal(t.card.window.captured, null);
 });
 
-test('the filter stays across ranges with strips, goes with bars and with the window; the chip clears it', async () => {
+test('the zoom bar keys, the zoom chip ×, and the zoom kept across ranges until the window closes', async () => {
   const t = await openWindow();
   await flush();
-  const { key } = withSlider(t);
-  const label = () => valueText(t.content());
+  const { key } = withBar(t);
+  const zoom = () => zoomOf(t.content());
+  // On the whole day Escape is left to the window (it closes), and an arrow starts two hours at noon.
+  assert.equal(key('Escape').prevented, false);
+  assert.equal(key('Tab').prevented, false);
+  assert.equal(key('ArrowRight').prevented, true);
+  assert.deepEqual(zoom(), [720, 840]);
+  key('PageUp');
+  key('ArrowLeft');
+  key('ArrowRight', true);
+  assert.deepEqual(zoom(), [765, 900]);
+  key('Home');
+  assert.deepEqual(zoom(), [0, 135]);
+  // Escape (or Delete, or Backspace) goes back to the whole day, and keeps the window open.
+  assert.equal(key('Escape').prevented, true);
+  assert.equal(t.card.window.open, true);
+  assert.deepEqual(zoom(), [0, 1440]);
   key('ArrowUp');
-  assert.equal(label(), 'Showing episodes between 12:00 – 1:00 PM');
-  // Today, the arrows and a custom range of up to 7 days keep it.
-  t.click({ 'data-preset': 'today' });
-  await flush();
-  assert.equal(label(), 'Showing episodes between 12:00 – 1:00 PM');
-  t.click({ 'data-shift': '-1' });
-  await flush();
-  assert.equal(label(), 'Showing episodes between 12:00 – 1:00 PM');
-  t.click({ 'data-preset': 'custom' });
-  t.card.window.listeners.input({ target: { name: 'from', value: '2026-12-02' } });
-  t.card.window.listeners.input({ target: { name: 'to', value: '2026-12-08' } });
-  t.click({ 'data-custom': 'show' });
-  await flush();
-  assert.equal(label(), 'Showing episodes between 12:00 – 1:00 PM');
-  // 30 days has bars: it goes, and stays gone back on 7 days.
-  t.click({ 'data-preset': 'month' });
-  await flush();
+  assert.equal(key('Delete').prevented, true);
+  assert.deepEqual(zoom(), [0, 1440]);
+  // Keys elsewhere in the window are not the bar's.
+  t.card.window.listeners.keydown({ key: 'ArrowRight', shiftKey: false, target: { closest: () => null } });
+  assert.deepEqual(zoom(), [0, 1440]);
+
+  // The zoom stays through Today, the arrows, a custom range and 30 days.
+  key('ArrowUp');
+  for (const click of [{ 'data-preset': 'today' }, { 'data-shift': '-1' }, { 'data-preset': 'month' }]) {
+    t.click(click);
+    await flush();
+    assert.deepEqual(zoom(), [720, 840]);
+  }
   t.click({ 'data-preset': 'week' });
   await flush();
-  assert.equal(label(), 'No time filter');
-  // The chip clears it, and focus moves from the gone chip to the slider.
-  key('ArrowUp');
-  t.card.shadowRoot.activeElement = { dataset: { key: 'clear-filter' } };
-  t.click({ 'data-clear-filter': '' });
-  assert.equal(label(), 'No time filter');
-  assert.equal(t.card.content.focused, '[data-key="time-filter"]');
+  // The chip × goes back to the whole day, and focus moves from the gone chip to the zoom bar.
+  t.card.shadowRoot.activeElement = { dataset: { key: 'clear-zoom' } };
+  t.click({ 'data-clear-zoom': '' });
+  assert.deepEqual(zoom(), [0, 1440]);
+  assert.doesNotMatch(t.content(), /zoom-chip/);
+  assert.equal(t.card.content.focused, '[data-key="zoom-bar"]');
   // Closing the window drops it.
   t.card.shadowRoot.activeElement = null;
   key('ArrowUp');
   t.click({ 'data-close': '' });
   t.card.haCard.listeners.click({ target: hit({ 'data-action': 'history' }) });
   await flush();
-  assert.equal(label(), 'No time filter');
+  assert.deepEqual(zoom(), [0, 1440]);
+});
+
+test('the layout follows the window width: the design page, narrow under 360 px; square corners everywhere', async () => {
+  const t = await openWindow();
+  await flush();
+  const style = t.card.shadowRoot.innerHTML;
+  assert.match(style, /<dialog class="history" aria-labelledby="history-title">/);
+  assert.match(style, /<dialog class="episode-window" aria-labelledby="episode-title">/);
+  assert.match(style, /\.frame \{\s*container: history \/ inline-size;\s*max-width: 1200px;/);
+  // Wide: the presets and the range arrows on one row (wrapping when tight), totals and episodes in grids.
+  assert.match(style, /\.range-picker \{\s*display: flex;\s*flex-wrap: wrap;[^}]*justify-content: space-between;/);
+  assert.match(style, /\.presets \{\s*flex: 0 1 440px;\s*min-width: 280px;/);
+  assert.match(style, /\.tiles \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\)/);
+  assert.match(
+    style,
+    /\.episode-grid \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fill, minmax\(320px, 1fr\)\);/,
+  );
+  // The sizes: card strip 32 px with 13 px halves at 3 and 16 px, the history's 30 px with 11 px at 4 and 15 px.
+  assert.match(
+    style,
+    /\.strip \{\s*--lane: 13px;\s*--gas-top: 3px;\s*--elec-top: 16px;\s*--tick-width: 1px;[^}]*height: 32px;/,
+  );
+  assert.match(
+    style,
+    /\.history \.strip \{\s*--lane: 11px;\s*--gas-top: 4px;\s*--elec-top: 15px;\s*--tick-width: 2px;\s*height: 30px;/,
+  );
+  // More than 7 days: a 410 px box, and the same (invisible) scrollbar gutter on the axis and the zoom bar.
+  assert.match(
+    style,
+    /\.scrolling \.gutter \{\s*overflow-y: scroll;\s*scrollbar-width: thin;\s*scrollbar-color: transparent transparent;/,
+  );
+  assert.match(style, /\.scrolling \.day-list \{\s*max-height: 410px;\s*overflow-y: scroll;/);
+  assert.match(style, /\.zoom-bar \{\s*position: relative;\s*flex: none;\s*height: 40px;/);
+  const narrow = style.split('@container history (max-width: 359px) {')[1].split('\n}\n')[0];
+  assert.match(narrow, /\.presets, \.stepper \{\s*flex: 1 1 100%;/);
+  assert.match(narrow, /\.tiles \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(narrow, /\.select \{\s*flex: 1 1 200px;\s*min-width: 0;/);
+  assert.match(narrow, /\.legend-more, \.zoom-more, \.time-axis \.minor, \.episode-inline \{\s*display: none;/);
+  assert.match(narrow, /\.history \.strip \{\s*--tick-width: 1px;/);
+  assert.match(narrow, /\.episode-grid \{\s*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(narrow, /\.episode-time \{\s*display: block;/);
+  assert.match(narrow, /\.episode-grid\.limited \.episode-row:nth-child\(n \+ 6\) \{\s*display: none;/);
+  assert.match(narrow, /\.show-all\.narrow-only \{\s*display: block;/);
+  // Square corners, ha-card included; the theme's own colours only on auto.
+  assert.deepEqual([...new Set([...style.matchAll(/border-radius: ([^;]+);/g)].map((m) => m[1]))], ['0']);
+  assert.match(style, /ha-card \{[^}]*border-radius: 0;/);
+  assert.match(
+    style,
+    /:host\(\[auto\]\) \{\s*--page: var\(--primary-background-color, var\(--own-page\)\);\s*--surface: var\(--ha-card-background, var\(--card-background-color, var\(--own-surface\)\)\);\s*--line: var\(--divider-color, var\(--own-line\)\);\s*--text: var\(--primary-text-color, var\(--own-text\)\);\s*--secondary: var\(--secondary-text-color, var\(--own-secondary\)\);/,
+  );
+  // The markup holds both episode row forms; the stylesheet picks.
+  assert.match(t.content(), /class="episode-inline"/);
+  assert.match(t.content(), /class="episode-time"/);
 });

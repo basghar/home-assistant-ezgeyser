@@ -1,21 +1,24 @@
-// The episode window's markup, a second <dialog> over the details window: when the episode started and ended, how
-// long it lasted, its tries (one chip per try) and the 10-minute note, then History and Close. `episode` is
-// episodeDetails() (shedding-details.js).
+// The episode window's markup, a second <dialog> over the history window: when the episode started and ended (with its
+// outcome), the schedule or timer it fell in, how long it lasted, whether electric took over, its tries (one label per
+// try) and the 10-minute note. Only the × closes it. `episode` is episodeDetails() (shedding-details.js).
 import { html } from '../html.js';
 import { PATHS } from '../icons.js';
-import { OUTCOME_ICONS, svg } from './shedding-overview.js';
+import { outcomeLabel, svg } from './shedding-overview.js';
 
 const fact = (label, value, className = 'fact') =>
   html`<div class="${className}"><dt>${label}</dt><dd>${value}</dd></div>`;
 
+// A value with its colour key before it: the schedule or timer tint, or the electric bar.
+const keyed = (kind, text) => html`<span class="fact-key ${kind}"></span>${text}`;
+
 // A failed try is a cross and a lit one a tick; screen readers hear the word.
 const tryChip = (chip) => html`
   <li class="try ${chip.kind}">
-    ${svg(chip.kind === 'lit' ? PATHS.check : PATHS.close, 'try-icon', 2.6)}${chip.time}
+    ${svg(chip.kind === 'lit' ? PATHS.check : PATHS.close, 'try-icon', 2.8)}${chip.time}
     <span class="visually-hidden">, ${chip.kind === 'lit' ? 'lit' : 'failed'}</span>
   </li>`;
 
-// The window itself takes the first focus, so the close button isn't highlighted on open; Tab reaches the buttons.
+// The window itself takes the first focus, so the close button isn't highlighted on open; Tab reaches it.
 export function episodeWindow(episode) {
   const chips = episode.chips || [];
   return html`
@@ -32,24 +35,14 @@ export function episodeWindow(episode) {
       <div class="facts">
         <dl>
           ${fact('Started', episode.started)}
-          ${fact(
-            'Ended',
-            html`${episode.ended}<span class="outcome ${episode.outcome}">${svg(
-              OUTCOME_ICONS[episode.outcome],
-              'outcome-icon',
-              2.2,
-            )}${episode.outcomeLabel}</span>`,
-            'fact ended',
-          )}
+          ${fact('Ended', html`${episode.ended}${outcomeLabel(episode)}`, 'fact ended')}
+          ${episode.during && fact('During', keyed(episode.during.kind, episode.during.text), 'fact keyed')}
           ${fact('Lasted', episode.lasted)}
+          ${episode.electric && fact('Electric took over', keyed('electric', episode.electric), 'fact keyed')}
           ${fact('Tries', episode.tries, chips.length > 0 ? 'fact with-chips' : 'fact')}
         </dl>
         ${chips.length > 0 && html`<ul class="tries" aria-label="Tries">${chips.map(tryChip)}</ul>`}
         <p class="episode-note">${episode.note}</p>
-      </div>
-      <div class="episode-actions">
-        <button type="button" class="text-button" data-episode-history>History</button>
-        <button type="button" class="tonal-button" data-close-episode>Close</button>
       </div>
     </div>`;
 }

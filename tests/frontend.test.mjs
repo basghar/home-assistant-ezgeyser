@@ -100,6 +100,7 @@ const SENSORS = [
   'target',
   'source',
   'next_event',
+  'timer',
   'wifi',
   'gas_retry',
   'failed_ignitions',
@@ -145,6 +146,7 @@ function setup(config = {}) {
     element_2: 'off',
     boost: 'off',
     vacation: 'off',
+    timer: '45',
     wifi: 'good',
     cloud: 'on',
     clock: 'off',
@@ -1026,15 +1028,17 @@ test('the Wi-Fi icon always draws the dot and three arcs, lighting 3, 2, 1 or no
 });
 test('the card shows no timer countdown, and Heating is in the primary text colour', () => {
   const t = setup();
-  // The timer entity stays in the integration; the card neither reads nor shows it (only the next event's timer_end).
-  assert.equal(t.api.FIELDS.timer, undefined);
+  // The timer entity is a field only for the load shedding history; this card shows no countdown from it (only the
+  // next event's timer_end), even while a timer runs.
+  assert.equal(t.api.FIELDS.timer, 'timer_remaining');
   const html = t.update({ burner_left: 'on', burner_right: 'on' });
   assert.doesNotMatch(html, /timer|left<|M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0M12 7v5l3 3/);
   assert.match(t.api.STYLE, /\.activity\.heating\{color:var\(--text\)\}/);
 });
 test('optional entities missing: no footer items, no issues, and the card still renders', () => {
   const t = setup();
-  for (const key of ['wifi', 'cloud', 'clock', 'vacation', 'next_event']) delete t.card._hass.states[t.card._ids[key]];
+  for (const key of ['wifi', 'cloud', 'clock', 'vacation', 'next_event', 'timer'])
+    delete t.card._hass.states[t.card._ids[key]];
   t.card._signature = null;
   t.card._render();
   const html = t.html();

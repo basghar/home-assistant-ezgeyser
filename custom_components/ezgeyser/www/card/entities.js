@@ -14,6 +14,7 @@ export const FIELDS = {
   boost: 'heating_boost_mode',
   vacation: 'heating_vacation_mode',
   next_event: 'next_scheduled_event',
+  timer: 'timer_remaining',
   load_shedding: 'gas_load_shedding',
   gas_retry: 'gas_retry',
   failed_ignitions: 'gas_failed_ignitions',
@@ -26,6 +27,7 @@ export const FIELDS = {
 // Added after the first releases: a card keeps working while these are missing; a missing one hides its item.
 export const OPTIONAL = new Set([
   'next_event',
+  'timer',
   'vacation',
   'wifi',
   'cloud',

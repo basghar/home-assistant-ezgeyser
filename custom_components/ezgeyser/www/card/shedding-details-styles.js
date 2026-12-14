@@ -1,37 +1,10 @@
-// The load shedding details window and the episode window over it (both native <dialog>s in the card's shadow root,
-// outside ha-card). The colours add the details design's tokens to the card's (shedding-styles.js). The window's
-// layout follows its own width (container queries on .frame): wide from 720 px (the presets and the range arrows side
-// by side, the tiles in one row, the chart and the episode list side by side), one column below, and the narrow tweaks
-// under 360 px.
+// The load shedding history window and the episode window over it (both native <dialog>s in the card's shadow root,
+// outside ha-card). The colours, the day strip, the outcome labels and the legend's swatches are the card's
+// (shedding-styles.js). The window's layout follows its own width (container queries on .frame): the design's page, and
+// its narrow layout under 360 px. Every corner is square.
 export const DETAILS_STYLE = `
-/* Colours, light theme */
-:host {
-  --page: #F7F6FA;
-  --line-strong: #B5B3BE;
-  --on-primary: #FFFFFF;
-  --primary-bg: #DCE2FA;
-  --on-primary-bg: #13285E;
-  --dialog: #FBF8FF;
-  --track: #DEDCE5;
-  --hatch-line: #DEDCE5;
-  --filter-tint: rgba(59, 87, 166, .14);
-}
-
-/* Dark theme */
-:host([dark]) {
-  --page: #111113;
-  --line-strong: #57565E;
-  --on-primary: #13285E;
-  --primary-bg: #2B3A66;
-  --on-primary-bg: #DCE2FA;
-  --dialog: #2A2A2F;
-  --track: #34343A;
-  --hatch-line: #34343A;
-  --filter-tint: rgba(180, 197, 255, .14);
-}
-
-/* The details window: the whole viewport, with its own scroll. On a phone the sheet fills it edge to edge; wider, it
-   is the design's card on the page colour, at most 1200 px wide and centred. */
+/* The history window: the whole viewport, with its own scroll. On a phone the sheet fills it edge to edge; wider, it is
+   the design's page on the page colour, at most 1200 px wide and centred. */
 dialog.history {
   position: fixed;
   inset: 0;
@@ -42,14 +15,12 @@ dialog.history {
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--surface);
   color: var(--text);
   font-family: var(--paper-font-body1_-_font-family, Roboto, Arial, sans-serif);
-  /* The strips' colours: the details draw them on the card surface, the overview on its row background. */
-  --strip: var(--surface);
-  --strip-track: var(--track);
 }
 dialog.history::backdrop {
   background: var(--page);
@@ -62,7 +33,7 @@ dialog.history::backdrop {
 .sheet {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
   padding: max(14px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   background: var(--surface);
@@ -77,18 +48,19 @@ dialog.history::backdrop {
     background: var(--page);
   }
   .sheet {
-    padding: 14px 16px 16px;
+    padding: 20px 28px 24px;
     border: 1px solid var(--line);
-    border-radius: 16px;
   }
 }
 /* A button reset that every class below outranks */
 :where(.sheet, .episode-sheet) button {
   font: inherit;
   margin: 0;
+  border-radius: 0;
   cursor: pointer;
 }
-.sheet button:focus-visible, .sheet input:focus-visible, .episode-window button:focus-visible {
+.sheet button:focus-visible, .sheet input:focus-visible, .sheet [tabindex="0"]:focus-visible,
+.episode-window button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -97,7 +69,7 @@ dialog.history::backdrop {
 .top {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 .head {
@@ -106,34 +78,40 @@ dialog.history::backdrop {
   gap: 10px;
   min-width: 0;
 }
+.history .title {
+  font-size: 18px;
+  line-height: 24px;
+}
 .close-button {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   margin-right: -10px;
   padding: 0;
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 22px;
   background: transparent;
   color: var(--text);
 }
 .close-button svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 .range-picker {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
   min-width: 0;
 }
 .presets {
+  flex: 0 1 440px;
+  min-width: 280px;
   display: flex;
-  height: 32px;
+  height: 34px;
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
   overflow: hidden;
 }
 .preset {
@@ -160,6 +138,7 @@ dialog.history::backdrop {
   outline-offset: -2px;
 }
 .stepper {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -172,7 +151,6 @@ dialog.history::backdrop {
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 16px;
   background: transparent;
   color: var(--text);
 }
@@ -186,7 +164,7 @@ dialog.history::backdrop {
 }
 .range-label {
   flex: 1;
-  min-width: 0;
+  min-width: 200px;
   text-align: center;
   font-size: 14px;
   font-weight: 500;
@@ -196,14 +174,16 @@ dialog.history::backdrop {
   text-overflow: ellipsis;
 }
 
-/* The custom range panel */
-.custom {
+/* The custom range panel (not the Show control's custom swatch, which shares the class) */
+.custom:not(.window-key) {
+  align-self: flex-start;
+  width: 100%;
+  max-width: 440px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
   background: var(--dialog);
 }
 .custom-fields {
@@ -224,7 +204,7 @@ dialog.history::backdrop {
   min-width: 0;
   padding: 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: 0;
   font: inherit;
   font-size: 14px;
   font-weight: 400;
@@ -245,11 +225,10 @@ dialog.history::backdrop {
   justify-content: flex-end;
   gap: 8px;
 }
-.text-button, .filled-button, .tonal-button {
+.text-button, .filled-button {
   height: 36px;
   padding: 0 14px;
   border: 0;
-  border-radius: 18px;
   font-size: 14px;
   font-weight: 500;
   color: var(--primary);
@@ -268,7 +247,6 @@ dialog.history::backdrop {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
   font-size: 13px;
   line-height: 18px;
   color: var(--secondary);
@@ -285,32 +263,36 @@ dialog.history::backdrop {
 }
 .empty-state {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 28px 8px 20px;
-  text-align: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
 }
 .empty-icon {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 24px;
   color: var(--ok);
   background: var(--ok-bg);
 }
 .empty-icon svg {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+}
+.empty-words {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .empty-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 20px;
 }
 .empty-text {
-  max-width: 300px;
   font-size: 13px;
   line-height: 18px;
   color: var(--secondary);
@@ -324,16 +306,10 @@ dialog.history::backdrop {
   color: var(--secondary);
 }
 
-/* The data: tiles, the chart and the episode list */
-.data {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
+/* The totals, for the whole range */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
 }
 .tile {
@@ -343,7 +319,6 @@ dialog.history::backdrop {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
 }
 .tile-label, .tile-sub {
   font-size: 12px;
@@ -361,17 +336,20 @@ dialog.history::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chart {
+
+/* By day: the title and the summary sentence */
+.by-day {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
 }
 .section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 24px;
 }
 .section-title {
   margin: 0;
@@ -379,324 +357,431 @@ dialog.history::backdrop {
   font-weight: 600;
   line-height: 18px;
 }
-.section-note {
-  font-size: 12px;
+.summary-sentence {
+  font-size: 13px;
+  line-height: 18px;
   color: var(--secondary);
 }
 
-/* Strips, up to 7 days: the day, its strip (the overview's) and its tries */
-.strip-rows, .filter-rows {
+/* The Show control and its menu */
+.window-select {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
-.filter-rows {
+.show-label {
+  margin-right: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.select {
   position: relative;
+  flex: 0 1 300px;
+  min-width: 240px;
 }
-.strip-row {
+.select-button {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 18px;
-}
-.strip-day {
-  width: 52px;
-  flex: none;
-  font-size: 12px;
-  color: var(--secondary);
+  width: 100%;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
   white-space: nowrap;
 }
-.strip-day.today {
-  font-weight: 600;
-  color: var(--text);
+.sheet .select-button:focus-visible {
+  outline-offset: -2px;
 }
-.strip-tries {
-  width: 52px;
+.select-kind {
+  color: var(--secondary);
+}
+.select-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select-chevron {
   flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+.window-key {
+  flex: none;
+  width: 14px;
+  height: 12px;
+}
+.window-key.whole {
+  border: 1px solid var(--faint);
+}
+.window-key.schedule {
+  background: var(--sched-key);
+}
+.window-key.timer {
+  background: var(--timer-key);
+}
+.window-key.custom {
+  border: 1px dashed var(--primary);
+}
+.menu {
+  position: absolute;
+  z-index: 5;
+  top: 38px;
+  left: 0;
+  min-width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  border: 1px solid var(--line-strong);
+  background: var(--dialog);
+  box-shadow: 0 8px 24px var(--menu-shadow);
+}
+.option-group {
+  display: flex;
+  flex-direction: column;
+}
+.menu-head {
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  text-align: left;
+}
+.option[aria-selected="true"] {
+  background: var(--primary-bg);
+}
+.sheet .option:focus-visible {
+  outline-offset: -2px;
+}
+.option-label {
+  font-weight: 500;
+}
+.option-note {
+  flex: 1;
+  min-width: 16px;
   text-align: right;
   font-size: 12px;
   color: var(--secondary);
-  white-space: nowrap;
 }
-.hours {
-  display: flex;
-  gap: 8px;
-}
-.hours-start {
-  width: 52px;
+.option-check {
   flex: none;
-}
-.hours-end {
-  width: 52px;
-  flex: none;
-}
-.hours-labels {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+  width: 16px;
   height: 16px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--secondary);
-  white-space: nowrap;
+  color: var(--primary);
+  visibility: hidden;
 }
-.hours-labels span {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-}
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 14px;
-  row-gap: 4px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--secondary);
-}
-.key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.swatch {
-  width: 14px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--band);
-}
-.swatch-lit {
-  width: 10px;
-  height: 10px;
-  border-radius: 5px;
-  background: var(--ok);
-}
-.swatch-ongoing {
-  background: repeating-linear-gradient(135deg, var(--band) 0 3px, var(--warn-bg) 3px 6px);
+.option[aria-selected="true"] .option-check {
+  visibility: visible;
 }
 
-/* The time-of-day filter, over the strips: the pill with its range above them (or the hint), the filter across every
-   row with a handle on each edge, and the episodes outside it faded. The slider and the pill keep to the strips,
-   between the day and tries columns; the hint may run on over the tries. */
-.filter-head {
-  display: flex;
-  align-items: center;
-  min-height: 26px;
-  padding-left: 60px;
-}
-.filter-pill-row {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  height: 26px;
-  margin-right: 60px;
-}
-.filter-pill-row > span {
-  min-width: 0;
-}
-.sheet .filter-pill {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--on-primary);
-  background: var(--primary);
-}
-.filter-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* The legend, the history's sizes */
+.history .legend {
+  gap: 6px 16px;
   font-size: 12px;
   line-height: 16px;
-  color: var(--secondary);
 }
-.filter-hint-icon {
-  flex: none;
+.history .key {
+  gap: 7px;
+}
+.history .swatch {
+  width: 18px;
+}
+.history .swatch.schedule, .history .swatch.timer {
   width: 16px;
-  height: 16px;
+  height: 12px;
 }
-.filter-area {
-  position: absolute;
-  top: -6px;
-  bottom: -6px;
-  left: 60px;
-  right: 60px;
-  cursor: crosshair;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  outline: none;
-  border-radius: 4px;
+.history .swatch.waiting {
+  width: 20px;
+  height: 6px;
 }
-.sheet .filter-area:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+.history .swatch.waiting > span {
+  width: 2px;
 }
-.filter-window {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  box-sizing: border-box;
-  border-left: 2px solid var(--primary);
-  border-right: 2px solid var(--primary);
-  background: var(--filter-tint);
-  cursor: grab;
+.history .swatch.waiting > span:nth-child(1) {
+  left: 3px;
 }
-.filter-handle {
-  position: absolute;
-  top: 50%;
-  width: 8px;
-  height: 28px;
-  margin-top: -14px;
-  border-radius: 4px;
-  background: var(--primary);
-  cursor: ew-resize;
+.history .swatch.waiting > span:nth-child(2) {
+  left: 9px;
 }
-.filter-handle.start {
-  left: -5px;
+.history .swatch.waiting > span:nth-child(3) {
+  left: 15px;
 }
-.filter-handle.end {
-  right: -5px;
-}
-.history .band.dim, .history .dot.dim {
-  opacity: .28;
-}
-.swatch-filter {
-  width: 14px;
-  height: 10px;
-  border-radius: 0;
-  border-left: 2px solid var(--primary);
-  border-right: 2px solid var(--primary);
-  background: var(--filter-tint);
-}
-.filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 8px 0 12px;
-  border: 0;
-  border-radius: 16px;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--primary);
-  background: var(--primary-bg);
-}
-.filter-chip-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-.filter-summary {
+
+/* The time axis, the day list and the scroll note. More than 7 days scroll inside a box exactly 7 days tall; the axis
+   and the zoom bar reserve the same scrollbar gutter (an invisible scrollbar), so they stay lined up with the strips. */
+.plot {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 4px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--dialog);
+  gap: 10px;
+  min-width: 0;
 }
-.filter-summary-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 18px;
-}
-.filter-summary-text {
-  font-size: 12px;
+.time-axis {
+  position: relative;
+  height: 16px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 16px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.time-axis span {
+  position: absolute;
+  top: 0;
+}
+.day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.scrolling .gutter {
+  overflow-y: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.scrolling .day-list {
+  max-height: 410px;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.sheet .day-list:focus-visible {
+  outline-offset: -2px;
+}
+.day-row {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history .day-line {
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+}
+.day-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--secondary);
 }
-
-/* Bars, beyond 7 days: time without gas per day, under a round scale, with days before the history hatched */
-.bars-row, .bars-axis-row {
+.day-name.today {
+  font-weight: 600;
+  color: var(--text);
+}
+.day-stats {
+  flex: none;
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.bars-plot {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 96px;
-  border-bottom: 1px solid var(--line-strong);
+.stat-wait {
+  min-width: 104px;
+  text-align: right;
+  color: var(--wait-text);
 }
-.bars-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  border-top: 1px dashed var(--line);
+.stat {
+  min-width: 74px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--text);
 }
-.bars {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
+.stat-wait.none, .stat.none {
+  color: var(--dim);
 }
-.bar {
-  flex: 1 1 0;
-  min-width: 0;
-  border-radius: 2px 2px 0 0;
-  background: var(--band);
+.stat-key {
+  flex: none;
+  width: 7px;
+  height: 7px;
 }
-.bar.ongoing {
-  background: repeating-linear-gradient(135deg, var(--band) 0 3px, var(--warn-bg) 3px 6px);
+.stat-key.gas {
+  background: var(--gas);
+}
+.stat-key.electric {
+  background: var(--elec);
+}
+.history .strip {
+  --lane: 11px;
+  --gas-top: 4px;
+  --elec-top: 15px;
+  --tick-width: 2px;
+  height: 30px;
 }
 .no-history {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
+  flex: none;
+  height: 28px;
+  margin-top: 2px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
   background: repeating-linear-gradient(135deg, transparent 0 6px, var(--hatch-line) 6px 8px);
 }
 .no-history span {
-  padding: 2px 8px;
-  border-radius: 10px;
+  padding: 2px 10px;
   font-size: 12px;
   font-weight: 500;
   color: var(--secondary);
   background: var(--surface);
   white-space: nowrap;
 }
-.bars-scale {
-  position: relative;
-  width: 22px;
-  flex: none;
-  height: 96px;
-  font-size: 11px;
-  color: var(--secondary);
+.scroll-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--faint);
 }
-.bars-scale span {
-  position: absolute;
-  left: 0;
+.scroll-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* The zoom bar: the whole day, the shown days shaded in (schedules, heating above, waiting below), the zoom window over
+   it with a handle on each end, and the hours under it */
+.zoom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+}
+.zoom-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   white-space: nowrap;
 }
-.bars-axis {
-  position: relative;
-  flex: 1;
+.zoom-hint {
   min-width: 0;
-  height: 16px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--faint);
 }
-.bars-axis span {
+.zoom-word {
+  font-weight: 500;
+}
+.zoom-label {
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--primary);
+}
+.zoom .gutter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.zoom-bar {
+  position: relative;
+  flex: none;
+  height: 40px;
+  overflow: hidden;
+  background: var(--track);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.sheet .zoom-bar:focus-visible {
+  outline-offset: -2px;
+}
+.zoom-bar > span {
   position: absolute;
   top: 0;
+  bottom: 0;
+}
+.zoom-bar > .mini-schedule {
+  background: var(--sched-mini);
+}
+.zoom-bar > .mini-heat, .zoom-bar > .mini-wait {
+  bottom: auto;
+  width: 1.05%;
+  height: 9px;
+}
+.zoom-bar > .mini-heat {
+  top: 9px;
+  background: var(--gas);
+}
+.zoom-bar > .mini-wait {
+  top: 22px;
+  background: var(--tick);
+}
+.zoom-shade {
+  background: var(--shade);
+}
+.zoom-window {
+  border: 1.5px solid var(--primary);
+  cursor: grab;
+}
+.zoom-handle {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 22px;
+  margin-top: -11px;
+  background: var(--primary);
+  cursor: ew-resize;
+}
+.zoom-handle.start {
+  left: -1px;
+}
+.zoom-handle.end {
+  right: -1px;
+}
+.zoom-axis {
+  position: relative;
+  flex: none;
+  height: 14px;
+  font-size: 11px;
+  color: var(--faint);
   white-space: nowrap;
 }
-.bars-axis-end {
-  width: 22px;
-  flex: none;
+.zoom-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+.zoom-axis .axis-start {
+  left: 0;
+  transform: none;
+}
+.zoom-axis .axis-end {
+  right: 0;
+  transform: none;
 }
 
 /* The episode list: newest first, each row opens the episode window */
@@ -707,15 +792,59 @@ dialog.history::backdrop {
   min-width: 0;
 }
 .list-head {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: 32px;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-height: 28px;
   padding-bottom: 4px;
+}
+.list-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.zoom-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+.zoom-chip-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.list-note {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.list-none {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--secondary);
+}
+.episode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  column-gap: 32px;
 }
 .episode-row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-width: 0;
   padding: 10px 0;
   border: 0;
   border-top: 1px solid var(--line);
@@ -734,13 +863,16 @@ dialog.history::backdrop {
   font-size: 14px;
   font-weight: 500;
   line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .episode-time {
   display: none;
   font-size: 13px;
   line-height: 18px;
 }
-.episode-summary {
+.episode-tries {
   font-size: 12px;
   line-height: 16px;
   color: var(--secondary);
@@ -761,7 +893,6 @@ dialog.history::backdrop {
 .history .outcome, .episode-window .outcome {
   height: 22px;
   padding: 0 8px;
-  border-radius: 11px;
   font-size: 12px;
 }
 .history .outcome svg, .episode-window .outcome svg {
@@ -772,7 +903,7 @@ dialog.history::backdrop {
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--secondary);
+  color: var(--faint);
 }
 .show-all {
   height: 40px;
@@ -783,95 +914,80 @@ dialog.history::backdrop {
   font-weight: 500;
   color: var(--primary);
 }
-
-/* Wide: the presets on the left and the range arrows on the right of one row (wrapping when tight), the tiles in one
-   row, then the chart and the list side by side */
-@container history (min-width: 720px) {
-  .range-picker {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px 24px;
-  }
-  .presets {
-    flex: 0 1 440px;
-    min-width: 280px;
-  }
-  .stepper {
-    flex: none;
-    min-width: 260px;
-  }
-  .custom {
-    align-self: flex-start;
-    width: 100%;
-    max-width: 520px;
-  }
-  .data {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 20px 32px;
-  }
-  .tiles {
-    flex: 1 1 100%;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  }
-  .chart {
-    flex: 1.4 1 440px;
-  }
-  .episode-list {
-    flex: 1 1 340px;
-  }
+.show-all.narrow-only {
+  display: none;
 }
 
-/* Narrow: two-line episode rows, the hour axis without the 12 AM ends, smaller tile values, narrower day and tries
-   columns (the filter's slider and pill keep to the strips between them), and room for the hint on two lines */
+/* Narrow: the presets and the Show control the full width with the range arrows below, the totals 2 by 2, smaller
+   type, fewer axis labels, 1 px try marks, no zoom hint, and one column of episodes with the time on its own line,
+   the first 5 before Show all */
 @container history (max-width: 359px) {
-  .episode-inline, .hours-end-label {
-    display: none;
+  .history .title {
+    font-size: 16px;
   }
-  .episode-time {
-    display: block;
+  .presets, .stepper {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .range-label {
+    min-width: 0;
+  }
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .tile-value {
     font-size: 18px;
   }
-  .strip-day, .hours-start {
-    width: 44px;
+  .select {
+    flex: 1 1 200px;
+    min-width: 0;
   }
-  .strip-tries, .hours-end {
-    width: 48px;
+  .legend-more, .zoom-more, .time-axis .minor, .episode-inline {
+    display: none;
   }
-  .filter-head {
-    min-height: 32px;
-    padding-left: 52px;
+  .day-name {
+    font-size: 12px;
   }
-  .filter-pill-row {
-    margin-right: 56px;
+  .day-stats {
+    gap: 8px;
+    font-size: 11px;
   }
-  .filter-area {
-    left: 52px;
-    right: 56px;
+  .stat-wait, .stat {
+    min-width: 0;
+  }
+  .history .strip {
+    --tick-width: 1px;
+  }
+  .episode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .episode-time {
+    display: block;
+  }
+  .episode-grid.limited .episode-row:nth-child(n + 6) {
+    display: none;
+  }
+  .show-all.narrow-only {
+    display: block;
   }
 }
 
-/* The episode window, over the details window */
+/* The episode window, over the history window */
 dialog.episode-window {
-  width: min(360px, calc(100vw - 32px));
+  width: min(400px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   margin: auto;
   padding: 0;
   border: 0;
-  border-radius: 24px;
+  border-radius: 0;
   background: var(--dialog);
   color: var(--text);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, .3);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .5);
   font-family: var(--paper-font-body1_-_font-family, Roboto, Arial, sans-serif);
   font-size: 14px;
 }
 dialog.episode-window::backdrop {
-  background: rgba(0, 0, 0, .45);
+  background: rgba(0, 0, 0, .6);
 }
 .episode-sheet {
   display: flex;
@@ -918,7 +1034,10 @@ dialog.episode-window::backdrop {
   align-items: baseline;
   gap: 12px;
   padding: 12px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--dialog-line);
+}
+.fact dt {
+  color: var(--secondary);
 }
 .fact dd {
   margin: 0;
@@ -928,17 +1047,32 @@ dialog.episode-window::backdrop {
 .fact.ended {
   align-items: center;
 }
-.fact.ended dd {
+.fact.ended dd, .fact.keyed dd {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.fact-key {
+  flex: none;
+  width: 14px;
+  height: 10px;
+}
+.fact-key.schedule {
+  background: var(--sched-swatch);
+}
+.fact-key.timer {
+  background: var(--timer-swatch);
+}
+.fact-key.electric {
+  height: 6px;
+  background: var(--elec);
 }
 .fact.with-chips {
   padding-bottom: 8px;
 }
 .tries {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
   margin: 0;
   padding: 0 0 12px;
@@ -950,7 +1084,6 @@ dialog.episode-window::backdrop {
   justify-content: center;
   gap: 3px;
   height: 26px;
-  border-radius: 13px;
   font-size: 12px;
   font-weight: 500;
   color: var(--warn);
@@ -961,39 +1094,20 @@ dialog.episode-window::backdrop {
   background: var(--ok-bg);
 }
 .try svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   flex: none;
 }
 .episode-note {
   margin: 0;
-  padding: 0 0 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 4px;
   font-size: 12px;
   line-height: 16px;
   color: var(--secondary);
 }
-.fact + .episode-note, .facts dl + .episode-note {
+.facts dl + .episode-note {
   padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.episode-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 12px;
-}
-.episode-actions .text-button {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 20px;
-}
-.tonal-button {
-  height: 40px;
-  padding: 0 24px;
-  border-radius: 20px;
-  color: var(--on-primary-bg);
-  background: var(--primary-bg);
+  border-top: 1px solid var(--dialog-line);
 }
 .visually-hidden {
   position: absolute;
