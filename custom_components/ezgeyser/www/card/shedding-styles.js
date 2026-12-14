@@ -240,9 +240,10 @@ ha-card {
 
 /* Pointing at a strip: a box laid over each strip (32 px on the card, 30 px in the history) holds a line at the time
    under the pointer, 2 px in the accent colour with a halo on the pointed day and faint on the others, and on the
-   pointed day a marker just above the strip and the pop-up 8 px clear of it (both below it when flipped). The pop-up's
-   centre keeps --point-edge from the strip's ends (the card works it out exactly from the pop-up's width). None of it
-   takes the pointer. */
+   pointed day a marker just above the strip and the pop-up 8 px clear of it (both below it when flipped). The marker
+   is a 10 x 7 px outline, and 12 x 8 px filled when the pointer snapped to an edge. The pop-up's centre keeps
+   --point-edge from the strip's ends (the card works it out exactly from the pop-up's width). None of it takes the
+   pointer. */
 .point {
   --point-edge: 113px;
   position: absolute;
@@ -276,18 +277,34 @@ ha-card {
   position: absolute;
   z-index: 2;
   bottom: 100%;
-  width: 0;
-  height: 0;
+  width: 10px;
+  height: 7px;
   margin-left: -5px;
-  border-left: 5px solid transparent;
-  border-right: 5px solid transparent;
-  border-top: 7px solid var(--primary);
+}
+.point-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+}
+.point-mark.snapped {
+  width: 12px;
+  height: 8px;
+  margin-left: -6px;
+}
+.point-mark.snapped svg {
+  fill: var(--primary);
 }
 .point-mark.below {
   bottom: auto;
   top: 100%;
-  border-top: 0;
-  border-bottom: 7px solid var(--primary);
+}
+.point-mark.below svg {
+  transform: scaleY(-1);
 }
 .point-popup {
   position: absolute;
@@ -311,11 +328,42 @@ ha-card {
   bottom: auto;
   top: calc(100% + 8px);
 }
+/* By touch the card places the pop-up itself (touchPlacement), above the finger or beside it. */
+.point-popup.touch {
+  bottom: auto;
+  transform: none;
+}
+/* The head: the day and time, then what is at a snapped edge, on the same line when it fits. Each part keeps 10 px (a
+   space, a dot and a space) for the separator before it; the line starts 10 px early, so a part that wraps to a new line
+   starts flush, with its separator cut off. */
 .point-head {
+  overflow: hidden;
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
+}
+.point-head-line {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -10px;
+}
+.point-head-line > span {
+  margin-left: 10px;
   white-space: nowrap;
+}
+.point-head-line > .point-edge {
+  position: relative;
+  white-space: normal;
+}
+.point-edge > span {
+  white-space: nowrap;
+}
+.point-sep {
+  position: absolute;
+  right: 100%;
+  width: 10px;
+  text-align: center;
+  white-space: pre;
 }
 .point-row {
   display: flex;

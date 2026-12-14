@@ -31,7 +31,10 @@ import {
   pointerMinute,
   popupBelow,
   popupCentre,
+  snapAt,
+  snapPoints,
   toSeries,
+  touchPlacement,
   withLive,
 } from '../custom_components/ezgeyser/www/card/shedding-history.js';
 
@@ -1076,7 +1079,16 @@ test('the pointer view: the day as its strip names it, the time, the line on the
   const view = pointView({ ...base, point: { day: String(DAYS[1].start), minute: 870, flip: true, slack: 0 } });
   assert.deepEqual(
     { ...view, head: plain(view.head), rows: view.rows.map((r) => r.kind) },
-    { day: String(DAYS[1].start), at: '60.42%', head: 'Mon 7 · 2:30 PM', rows: ['timer', 'wait'], flip: true },
+    {
+      day: String(DAYS[1].start),
+      at: '60.42%',
+      head: 'Mon 7 · 2:30 PM',
+      edge: null,
+      rows: ['timer', 'wait'],
+      snapped: false,
+      flip: true,
+      touch: false,
+    },
   );
   // Zoomed to 2:25 – 2:35 PM: the line in the middle; the rows still give the whole timer and wait.
   const zoomed = pointView({
@@ -1121,4 +1133,239 @@ test('the pop-up: centred on the line, kept inside the strip, above unless it fi
   // Neither fits: the side with more room.
   assert.equal(popupBelow({ strip: { top: 60, bottom: 90 }, box: { top: 0, bottom: 200 }, height: 150 }), true);
   assert.equal(popupBelow({ strip: { top: 120, bottom: 150 }, box: { top: 0, bottom: 200 }, height: 150 }), false);
+});
+
+// Snapping to event edges.
+
+// A day's snap points as [clock time, what, gap in minutes].
+const snaps = (day, extra = {}) =>
+  snapPoints({ day: DAYS[day], episodes: design, timeline: PLAN, now: NOW, hass: HASS, ...extra }).map((p) => [
+    plain(new Date(p.time).toLocaleTimeString('en', { timeZone: 'Asia/Karachi', hour: 'numeric', minute: '2-digit' })),
+    p.what,
+    p.gap / 60000,
+  ]);
+
+test('the snap points: every start and end on the pointed day, each try, edges in one minute as one', () => {
+  // Monday: the morning and midday schedule, the timer, the lit wait with its 3 tries and the gas after it, and the
+  // stopped wait with its 7 tries, which ended as the electric backup stopped.
+  assert.deepEqual(snaps(1), [
+    ['6:00 AM', 'schedule started', Infinity],
+    ['8:00 AM', 'schedule ended', Infinity],
+    ['1:00 PM', 'schedule started', Infinity],
+    ['1:30 PM', 'timer started', Infinity],
+    ['2:00 PM', 'schedule ended', Infinity],
+    ['2:20 PM', 'wait started, try 1 failed', Infinity],
+    ['2:30 PM', 'try 2 failed', 10],
+    ['2:40 PM', 'try 3 failed', 10],
+    ['2:50 PM', 'wait ended, gas started', Infinity],
+    ['3:00 PM', 'timer ended', Infinity],
+    ['3:30 PM', 'gas stopped', Infinity],
+    ['10:05 PM', 'wait started, try 1 failed', Infinity],
+    ['10:15 PM', 'try 2 failed', 10],
+    ['10:25 PM', 'try 3 failed', 10],
+    ['10:35 PM', 'try 4 failed, electric started', Infinity],
+    ['10:45 PM', 'try 5 failed', 10],
+    ['10:55 PM', 'try 6 failed', 10],
+    ['11:05 PM', 'try 7 failed', 10],
+    ['11:12 PM', 'wait ended, electric stopped', Infinity],
+  ]);
+  // Inside the zoom window only.
+  assert.deepEqual(
+    snaps(1, { zoom: { from: 1380, to: 1440 } }).map((p) => p[0]),
+    ['11:05 PM', '11:12 PM'],
+  );
+  // Today: the ongoing wait ends at now, which is no edge; nor is the end of gas still on at now.
+  const open = { ...PLAN, gas: [...PLAN.gas, [at(8, 9, 50), NOW]] };
+  assert.deepEqual(snaps(0, { timeline: open }), [
+    ['6:00 AM', 'schedule started', Infinity],
+    ['6:48 AM', 'wait started, try 1 failed', Infinity],
+    ['6:58 AM', 'wait ended, gas started', Infinity],
+    ['7:40 AM', 'gas stopped', Infinity],
+    ['8:00 AM', 'schedule ended', Infinity],
+    ['9:41 AM', 'wait started, try 1 failed', Infinity],
+    ['9:50 AM', 'gas started', Infinity],
+    ['9:51 AM', 'try 2 failed', 10],
+    ['10:01 AM', 'try 3 failed', 10],
+  ]);
+  // Edges in one minute, whatever the seconds, are one point at the first, in the order timer or schedule, wait, try,
+  // gas, electric; a minute apart they are two.
+  const minute = {
+    ...NO_PLAN,
+    schedule: [[at(7, 18, 0), at(7, 21, 0, 40)]],
+    gas: [[at(7, 20, 59, 50), at(7, 21, 30)]],
+    electric: [[at(7, 21, 0, 10), at(7, 21, 1)]],
+  };
+  const merged = snapPoints({ day: DAYS[1], timeline: minute, now: NOW, hass: HASS });
+  assert.deepEqual(
+    merged.map((p) => [p.time, p.what]),
+    [
+      [at(7, 18, 0), 'schedule started'],
+      [at(7, 20, 59, 50), 'gas started'],
+      [at(7, 21, 0, 10), 'schedule ended, electric started'],
+      [at(7, 21, 1), 'electric stopped'],
+      [at(7, 21, 30), 'gas stopped'],
+    ],
+  );
+});
+
+test('snapping: the nearest point within 6 px; tries only 24 px or more apart; otherwise free', () => {
+  const day = DAYS[1];
+  const points = snapPoints({ day, episodes: design, timeline: PLAN, now: NOW, hass: HASS });
+  const whole = dayPart(day);
+  // `h:m` as px on a strip `width` px wide showing `zoom` (minutes), worked out exactly.
+  const x = (h, m, width, zoom = WHOLE_DAY) => ((h * 60 + m - zoom.from) * width) / (zoom.to - zoom.from);
+  const what = (snap) => snap && snap.what;
+  // 1440 px: a pixel is a minute. 6 px from the timer's end snaps; 7 px does not.
+  assert.equal(what(snapAt(points, x(15, 6, 1440), 1440, whole)), 'timer ended');
+  assert.equal(snapAt(points, x(15, 7, 1440), 1440, whole), null);
+  // Of two in reach, the nearer: 2:53 PM is 3 px from where the gas lit, and 2:56 PM 4 px from the timer's end.
+  assert.equal(what(snapAt(points, x(14, 53, 1440), 1440, whole)), 'wait ended, gas started');
+  assert.deepEqual(snapAt(points, x(14, 56, 1440), 1440, whole), { time: at(7, 15, 0), what: 'timer ended' });
+  // The tries are 10 px apart: on the whole day they do not snap, so 2:30 PM is free, though a tick is under it.
+  assert.equal(snapAt(points, x(14, 30, 1440), 1440, whole), null);
+  // An episode's start is its first try, and always snaps.
+  assert.equal(what(snapAt(points, x(14, 22, 1440), 1440, whole)), 'wait started, try 1 failed');
+  // 24 px apart (2.4 px a minute) they snap; 23 px apart they do not.
+  assert.equal(what(snapAt(points, x(14, 31, 3456), 3456, whole)), 'try 2 failed');
+  assert.equal(snapAt(points, x(14, 31, 3312), 3312, whole), null);
+  // Zoomed to 2 – 3 PM on 1200 px, 20 px a minute: each try snaps, and 6 px is 18 seconds.
+  const window = { from: 840, to: 900 };
+  const zoomed = dayPart(day, window);
+  assert.equal(what(snapAt(points, x(14, 40, 1200, window) + 6, 1200, zoomed)), 'try 3 failed');
+  assert.equal(snapAt(points, x(14, 40, 1200, window) + 7, 1200, zoomed), null);
+  // A strip with no width snaps nowhere.
+  assert.equal(snapAt(points, 0, 0, whole), null);
+});
+
+test('snapped: the head names the edge, the line sits on it, and what ends there still counts', () => {
+  const base = { days: DAYS, episodes: design, timeline: PLAN, now: NOW, hass: HASS };
+  const key = String(DAYS[1].start);
+  const snapped = (time, what, zoom) =>
+    pointView({ ...base, zoom, point: { day: key, minute: 0, snap: { time, what } } });
+  // Where the gas lit at the end of the wait: the exact minute, though the card would round to 5.
+  const lit = snapped(at(7, 14, 50), 'wait ended, gas started');
+  assert.deepEqual(
+    { ...lit, head: plain(lit.head), rows: lit.rows.map((r) => r.kind) },
+    {
+      day: key,
+      at: '61.81%',
+      head: 'Mon 7 · 2:50 PM',
+      edge: 'wait ended, gas started',
+      rows: ['timer', 'wait', 'gas'],
+      snapped: true,
+      flip: false,
+      touch: false,
+    },
+  );
+  // Zoomed, the line is at the edge's place in the window.
+  assert.equal(snapped(at(7, 14, 40), 'try 3 failed', { from: 840, to: 900 }).at, '66.67%');
+  // The schedule ended at 8 AM: pointing freely there it is past it, but snapped to its end it counts.
+  assert.deepEqual(under(1, 8, 0), []);
+  assert.deepEqual(under(1, 8, 0, { snapped: true }), [['schedule', 'Schedule', '6 – 8 AM']]);
+  assert.deepEqual(
+    under(1, 15, 0).map((r) => r[0]),
+    ['gas'],
+  );
+  assert.deepEqual(
+    under(1, 15, 0, { snapped: true }).map((r) => r[0]),
+    ['timer', 'gas'],
+  );
+  // What starts later in the snapped minute counts too, as the head names it.
+  const plan = { ...NO_PLAN, schedule: [[at(7, 18, 0), at(7, 21, 0)]], electric: [[at(7, 21, 0, 40), at(7, 22, 0)]] };
+  assert.deepEqual(
+    under(1, 21, 0, { timeline: plan, episodes: [], snapped: true }).map((r) => r[0]),
+    ['schedule', 'electric'],
+  );
+  assert.deepEqual(under(1, 21, 0, { timeline: plan, episodes: [] }), []);
+});
+
+// Pointing by touch.
+
+test('by touch the pop-up is never below the strip, whatever the room', () => {
+  const base = { days: DAYS, episodes: design, timeline: PLAN, now: NOW, hass: HASS };
+  const point = { day: String(DAYS[1].start), minute: 870, flip: true, touch: { x: 100, y: 15 } };
+  const view = pointView({ ...base, point });
+  assert.deepEqual([view.flip, view.touch], [false, true]);
+  assert.deepEqual(
+    [
+      pointView({ ...base, point: { ...point, touch: null } }).flip,
+      pointView({ ...base, point: { ...point, touch: null } }).touch,
+    ],
+    [true, false],
+  );
+});
+
+test('a finger: the pop-up above it with room for the fingertip, else beside it, always inside', () => {
+  // A 400 px card; a strip 30 px tall from x 20 to 380.
+  const bounds = { left: 4, top: 4, right: 396, bottom: 496 };
+  const strip = (top) => ({ left: 20, right: 380, top, bottom: top + 30 });
+  const size = { width: 224, height: 100 };
+  // Room above a low strip: the bottom 48 px above the finger (pressed mid-strip, so 33 px above the strip), centred on
+  // the line as with a mouse.
+  assert.deepEqual(touchPlacement({ touch: { x: 200, y: 315 }, strip: strip(300), size, bounds, edge: 113 }), {
+    side: 'above',
+    left: 88,
+    top: 167,
+    width: 224,
+  });
+  // Pressed at the strip's top edge: 48 px above the finger all the same.
+  assert.equal(touchPlacement({ touch: { x: 200, y: 300 }, strip: strip(300), size, bounds }).top, 152);
+  // Near either end: kept along the strip as with a mouse, clear of the finger above it.
+  assert.equal(touchPlacement({ touch: { x: 25, y: 315 }, strip: strip(300), size, bounds, edge: 113 }).left, 21);
+  assert.equal(touchPlacement({ touch: { x: 375, y: 315 }, strip: strip(300), size, bounds, edge: 113 }).left, 155);
+  // The line where the pointer snapped, not the finger, centres it.
+  assert.equal(
+    touchPlacement({ touch: { x: 200, y: 315 }, strip: strip(300), size, bounds, line: 220, edge: 113 }).left,
+    128,
+  );
+  // The top strip, 100 px from the card's top: no room above, so beside the finger, 32 px from it, on the left in the
+  // right half (as wide as the room there) and on the right in the left half; level with the finger, kept inside.
+  assert.deepEqual(touchPlacement({ touch: { x: 300, y: 115 }, strip: strip(100), size, bounds }), {
+    side: 'left',
+    left: 44,
+    top: 65,
+    width: 224,
+  });
+  assert.deepEqual(touchPlacement({ touch: { x: 60, y: 115 }, strip: strip(100), size, bounds }), {
+    side: 'right',
+    left: 92,
+    top: 65,
+    width: 224,
+  });
+  assert.equal(touchPlacement({ touch: { x: 60, y: 20 }, strip: strip(5), size, bounds }).top, 4);
+  assert.equal(
+    touchPlacement({
+      touch: { x: 60, y: 480 },
+      strip: { ...strip(0), top: 470 },
+      size,
+      bounds: { ...bounds, top: 380 },
+    }).top,
+    396,
+  );
+  // In the right half but with more room on the right than the pop-up's width on the left: the other side.
+  assert.deepEqual(touchPlacement({ touch: { x: 210, y: 115 }, strip: strip(100), size, bounds }), {
+    side: 'left',
+    left: 4,
+    top: 65,
+    width: 174,
+  });
+  const narrow = { left: 4, top: 4, right: 296, bottom: 496 };
+  // A 300 px card pressed near the middle: the wider side, as wide as it is, which the card sets and measures again.
+  assert.deepEqual(touchPlacement({ touch: { x: 160, y: 115 }, strip: strip(100), size, bounds: narrow }), {
+    side: 'left',
+    left: 4,
+    top: 65,
+    width: 124,
+  });
+  assert.deepEqual(touchPlacement({ touch: { x: 140, y: 115 }, strip: strip(100), size, bounds: narrow }), {
+    side: 'right',
+    left: 172,
+    top: 65,
+    width: 124,
+  });
+  // Measured again at that width (taller), it stays there.
+  assert.deepEqual(
+    touchPlacement({ touch: { x: 160, y: 115 }, strip: strip(100), size: { width: 124, height: 180 }, bounds: narrow }),
+    { side: 'left', left: 4, top: 25, width: 124 },
+  );
 });

@@ -13,10 +13,11 @@
 // zoom bar; it lives in the window's state, so it outlasts re-renders and range changes, until the window closes.
 //
 // Pointing at a day strip, on the card or in the window (mouse hover; press and slide on touch), draws a line at that
-// time on every strip and a pop-up on the pointed one saying what was happening then (pointView). The pointer lives in
-// each one's state; a move redraws only when the day or the minute changed, and only the boxes laid over the strips,
-// never the rest. It goes when the pointer leaves the strip or the finger lifts, and when the history reloads (or, in
-// the window, the range or the zoom changes, or the window closes).
+// time on every strip and a pop-up on the pointed one saying what was happening then (pointView); near an event's edge
+// or a failed try it snaps there (snapAt). The pointer lives in each one's state; a move redraws only when the day, the
+// minute or the edge it snapped to changed, and only the boxes laid over the strips, never the rest. It goes when the
+// pointer leaves the strip or the finger lifts, and when the history reloads (or, in the window, the range or the zoom
+// changes, or the window closes).
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -24,6 +25,7 @@ import { displayZone } from './schedule.js';
 import {
   DAYS_SHOWN,
   HISTORY_KEYS,
+  dayPart,
   dayWindows,
   findEpisodes,
   historyRequest,
@@ -33,7 +35,10 @@ import {
   pointerMinute,
   popupBelow,
   popupCentre,
+  snapAt,
+  snapPoints,
   timeline,
+  touchPlacement,
   toSeries,
   withLive,
 } from './shedding-history.js';
@@ -69,6 +74,8 @@ const NARROW_PX = 360;
 const MENU_KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
 // The pop-up's centre keeps this far from a strip's ends when the stylesheet doesn't say (the card's).
 const POINT_EDGE = 113;
+// A finger's pop-up keeps this far inside the card, the scroll box or the window.
+const TOUCH_INSET = 4;
 
 const MESSAGES = {
   select: 'Select a geyser in the card editor.',
@@ -818,8 +825,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   // Pointing at a strip
 
-  // A pointer over a strip points at its day and the time under it (pointerMinute), with 3 px of slack in ms; anywhere
-  // else in the card or the window it points at nothing (the zoom bar included). Only a new day or minute redraws.
+  // A pointer over a strip points at its day and the time under it (pointerMinute), or at the edge it snaps to there
+  // (snapAt), with 3 px of slack in ms; anywhere else in the card or the window it points at nothing (the zoom bar
+  // included). Only a new day, minute or edge (or a finger after a mouse) redraws: while snapped, the edge's moment is
+  // what counts. A finger's place on the strip is kept for its pop-up.
   _onPoint(e, pointer) {
     if (!pointer?.data) return;
     const strip = e.target?.closest?.('[data-strip]');
@@ -828,12 +837,31 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!(box?.width > 0)) return;
     const { zoom, days } = pointer.data;
     const key = strip.dataset.strip;
-    const minute = pointerMinute(e.clientX - box.left, box.width, zoom, pointer.coarse);
-    const current = pointer.point;
-    if (current?.day === key && current.minute === minute) return;
+    const x = e.clientX - box.left;
     const day = days.find((d) => String(d.start) === key);
+    const snap = day ? snapAt(this._snapPoints(pointer, day), x, box.width, dayPart(day, zoom)) : null;
+    const minute = pointerMinute(x, box.width, zoom, pointer.coarse);
+    const current = pointer.point;
+    const finger = e.pointerType === 'touch';
+    if (
+      current?.day === key &&
+      Boolean(current.touch) === finger &&
+      (snap ? current.snap?.time === snap.time : !current.snap && current.minute === minute)
+    ) {
+      return;
+    }
     const slack = day ? pointSlack(day, box.width, zoom) : 0;
-    this._pointAt(pointer, { day: key, minute, flip: current?.flip ?? false, slack });
+    const touch = finger ? { x, y: e.clientY - box.top } : null;
+    this._pointAt(pointer, { day: key, minute, snap, flip: current?.flip ?? false, slack, touch });
+  }
+
+  // The pointed day's snap points, worked out again only for new data or another day.
+  _snapPoints(pointer, day) {
+    const kept = pointer.snaps;
+    if (kept?.data === pointer.data && kept.day === day.start) return kept.points;
+    const points = snapPoints({ day, ...pointer.data, hass: this._hass });
+    pointer.snaps = { data: pointer.data, day: day.start, points };
+    return points;
   }
 
   // A finger lifting (or a cancelled pointer, as when a swipe scrolls) takes the pointer away; a mouse keeps it.
@@ -855,8 +883,9 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   }
 
   // Draws the pointer in the boxes over the strips (each written only when it changed): the line on every strip, the
-  // marker and the pop-up on the pointed one. Then, with the layout, the pop-up goes where it is never cut off: above or
-  // below the strip (popupBelow, inside the scroll box, the card or the window) and along it (popupCentre).
+  // marker and the pop-up on the pointed one. Then, with the layout, the pop-up goes where it is never cut off, inside
+  // the scroll box, the card or the window, which clip it: for a mouse above or below the strip (popupBelow) and along
+  // it (popupCentre); for a finger above it or beside it, clear of the finger (touchPlacement).
   _paintPointer(pointer) {
     if (!pointer) return;
     const view =
@@ -877,6 +906,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!(strip?.width > 0) || !hot.querySelector('.point-popup')) return;
     const scroller = hot.closest('.scrolling .day-list');
     const box = (scroller || pointer.box).getBoundingClientRect();
+    const edge = parseFloat(globalThis.getComputedStyle?.(hot).getPropertyValue('--point-edge')) || POINT_EDGE;
+    const x = (parseFloat(view.at) / 100) * strip.width;
+    if (pointer.point.touch)
+      return this._placeForTouch(hot, strip, scroller || pointer.box, x, edge, pointer.point.touch);
     const height = hot.querySelector('.point-popup').offsetHeight;
     const below = popupBelow({ strip, box, height, scrollBox: Boolean(scroller) });
     if (below !== view.flip) {
@@ -884,9 +917,40 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       write(hot, String(pointLayer({ ...view, flip: below }, true)));
     }
     const popup = hot.querySelector('.point-popup');
-    const edge = parseFloat(globalThis.getComputedStyle?.(hot).getPropertyValue('--point-edge')) || POINT_EDGE;
-    const x = (parseFloat(view.at) / 100) * strip.width;
     popup.style.left = `${popupCentre(x, strip.width, popup.offsetWidth, edge)}px`;
+  }
+
+  // A finger's pop-up: above the finger, or beside it as wide as there is room (then measured again at that width),
+  // inside `frame`'s border, TOUCH_INSET px in. Its place is px from the box over the strip (`hot`, at `strip`), the
+  // line `x` px along it and the finger at `touch` (px from the strip's top left).
+  _placeForTouch(hot, strip, frame, x, edge, touch) {
+    const popup = hot.querySelector('.point-popup');
+    const r = frame.getBoundingClientRect();
+    const inset = (side) => (frame[side] || 0) + TOUCH_INSET;
+    const bounds = {
+      left: r.left + inset('clientLeft'),
+      top: r.top + inset('clientTop'),
+      right: r.right - inset('clientLeft'),
+      bottom: r.bottom - inset('clientTop'),
+    };
+    const at = { x: strip.left + touch.x, y: strip.top + touch.y };
+    const place = () =>
+      touchPlacement({
+        touch: at,
+        strip,
+        size: { width: popup.offsetWidth, height: popup.offsetHeight },
+        bounds,
+        line: x,
+        edge,
+      });
+    let spot = place();
+    if (spot.side !== 'above') {
+      popup.style.maxWidth = `${spot.width}px`;
+      spot = place();
+    }
+    popup.dataset.side = spot.side;
+    popup.style.left = `${spot.left - strip.left}px`;
+    popup.style.top = `${spot.top - strip.top}px`;
   }
 
   // The episode window

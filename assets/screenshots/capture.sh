@@ -14,9 +14,12 @@ flags="--headless=new --lang=en-US --allow-file-access-from-files"
 # scenes the load shedding card at 300 px, loading, history unavailable and missing entities, the shedding-history
 # scenes its history window at 300 px, over 30 days scrolling and zoomed, today only, with the custom range panel and
 # with nothing in range, the shedding-history-zoom scenes the Show menu open, the zoom at either end of the day and
-# finding nothing, and the shedding-card-point and shedding-history-point scenes the pointer on a strip at either end of
-# the day, on empty time, on the top strip (the pop-up below it), by touch, at 300 px and zoomed; they go to check/
-# (gitignored), not the README. The harness checks each scene's layout and titles it
+# finding nothing, the shedding-card-point and shedding-history-point scenes the pointer on a strip at either end of
+# the day, on empty time, on the top strip (the pop-up below it), by touch, at 300 px and zoomed, and the
+# shedding-card-snap and shedding-history-snap scenes the pointer snapped to a start, an end, a wait's end as the gas
+# lit and a try when zoomed, and free on a try on the whole day and between two tries, and the shedding-card-touch and
+# shedding-history-touch scenes a finger on the card's top and bottom strips, near either end, at 345 and 300 px, and on
+# the top row of the 30-day scroll box, the pop-up clear of the finger; they go to check/ (gitignored), not the README. The harness checks each scene's layout and titles it
 # FAIL with the problems, which stops this script.
 mkdir -p check
 for scene in dashboard-light dashboard-dark idle gas-heating electric-heating sensor-fault timer unreachable load-shedding \
@@ -27,7 +30,10 @@ for scene in dashboard-light dashboard-dark idle gas-heating electric-heating se
   load-shedding-history load-shedding-history-dark load-shedding-history-wide load-shedding-episode \
   load-shedding-history-zoom load-shedding-history-zoom-light load-shedding-history-point load-shedding-card-point \
   shedding-history-check shedding-history-check-dark shedding-history-zoom-check shedding-history-zoom-check-dark \
-  shedding-card-point-check shedding-card-point-check-dark shedding-history-point-check shedding-history-point-check-dark; do
+  shedding-card-point-check shedding-card-point-check-dark shedding-history-point-check shedding-history-point-check-dark \
+  shedding-card-snap-check shedding-card-snap-check-dark shedding-history-snap-check shedding-history-snap-check-dark \
+  shedding-history-snap-zoom-check shedding-history-snap-zoom-check-dark \
+  shedding-card-touch-check shedding-card-touch-check-dark shedding-history-touch-check shedding-history-touch-check-dark; do
   case $scene in stress*|chip-states*|footer-check|modes*|timer-check*|shedding-*) out="check/$scene.png" ;; *) out="$scene.png" ;; esac
   # Checked at 1x and at the screenshots' 2x, where the thin borders are half as wide.
   for scale in 1 2; do

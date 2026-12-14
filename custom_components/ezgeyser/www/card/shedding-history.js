@@ -510,8 +510,11 @@ export function overviewView({ episodes, timeline: plan = NO_TIMELINE, days, now
 }
 
 // Pointing at a strip (hover, or press and slide on touch): a line at the time under the pointer on every shown day, and
-// on the pointed day a pop-up saying what was happening then. The card and the history window keep the pointer as
-// { day: the day's key, minute: after midnight, flip: the pop-up goes below the strip, slack: ms that equal 3 px }.
+// on the pointed day a pop-up saying what was happening then. Near where something starts or ends, or a try failed, the
+// line snaps to that moment. The card and the history window keep the pointer as { day: the day's key, minute: after
+// midnight, snap: the edge it snapped to ({ time, what }, from snapAt) or null, flip: the pop-up goes below the strip,
+// slack: ms that equal 3 px, touch: where a finger presses, { x, y } px from the strip's top left, or null for a mouse }.
+// A finger's pop-up is never below the strip: touchPlacement puts it above the finger, or beside it.
 
 // An event this close to the pointer, in pixels, counts as under it, so a short bar can still be hit.
 export const POINT_SLACK_PX = 3;
@@ -519,6 +522,14 @@ export const POINT_SLACK_PX = 3;
 // 150 px below the box's top.
 export const POPUP_GAP = 8;
 export const POPUP_FLIP_PX = 150;
+// A finger covers what is under it and around it: by touch the pop-up's bottom stays this far above the touch point,
+// or, beside the finger, its near side this far from it. Never below the finger, where the hand is.
+export const TOUCH_CLEAR_Y = 48;
+export const TOUCH_CLEAR_X = 32;
+// The pointer snaps to an edge this close, in pixels; to a failed try only where the tries of its episode are at least
+// TICK_SNAP_PX apart on screen, so the time between them can still be pointed at.
+export const SNAP_PX = 6;
+export const TICK_SNAP_PX = 24;
 // Where a pixel is more than this many minutes, the pointed time rounds to 5 minutes; otherwise to the minute.
 const FINE_LIMIT = 2;
 const COARSE_STEP = 5;
@@ -540,6 +551,77 @@ export function pointerMinute(x, width, zoom = WHOLE_DAY, coarse = false) {
 export function pointSlack(day, width, zoom = WHOLE_DAY) {
   const { from, to } = dayPart(day, zoom);
   return width > 0 ? (POINT_SLACK_PX * (to - from)) / width : 0;
+}
+
+/**
+ * Where the pointer can snap on `day`'s strip showing `zoom`: the start and end of each schedule, timer, wait (the
+ * episode), gas and electric interval, and each failed try (the wait's ticks), inside the shown window. An end still
+ * open at now is none. The edges in one minute are one point, at the first of them, whose words say all of them in the
+ * order timer or schedule, wait, try, gas, electric ('wait ended, gas started'; an episode's start is its first try:
+ * 'wait started, try 1 failed'). `gap` is how far apart, in ms, the point's tries are from the other tries of their
+ * episode; Infinity when it holds a start or an end, which always snap.
+ *
+ * @returns [{ time, what, gap }], sorted by time
+ */
+export function snapPoints({ day, zoom = WHOLE_DAY, episodes = [], timeline: plan = NO_TIMELINE, now, hass }) {
+  const lang = hass.locale?.language || 'en';
+  const number = new Intl.NumberFormat(lang);
+  const { from, to } = dayPart(day, zoom);
+  const edges = [];
+  const add = (time, order, what, gap = Infinity) => {
+    if (time >= from && time <= to) edges.push({ time, order, what, gap });
+  };
+  const intervals = (list, order, word, ended = 'ended') => {
+    for (const [s, e] of list) {
+      add(s, order, `${word} started`);
+      if (e < now) add(e, order, `${word} ${ended}`);
+    }
+  };
+  intervals(plan.timer, 0, 'timer');
+  intervals(plan.schedule, 0, 'schedule');
+  for (const episode of episodes) {
+    add(episode.start, 1, 'wait started');
+    if (episode.outcome !== 'ongoing') add(episode.end, 1, 'wait ended');
+    const tries = episode.waitStarts ?? [episode.start];
+    tries.forEach((t, i) => {
+      const gap = Math.min(i > 0 ? t - tries[i - 1] : Infinity, i < tries.length - 1 ? tries[i + 1] - t : Infinity);
+      add(t, 2, `try ${number.format(i + 1)} failed`, gap);
+    });
+  }
+  intervals(plan.gas, 3, 'gas', 'stopped');
+  intervals(plan.electric, 4, 'electric', 'stopped');
+
+  const points = [];
+  for (const edge of edges.sort((a, b) => a.time - b.time)) {
+    const last = points[points.length - 1];
+    if (last && floorMinute(last.time) === floorMinute(edge.time)) last.edges.push(edge);
+    else points.push({ time: edge.time, edges: [edge] });
+  }
+  return points.map(({ time, edges: here }) => ({
+    time,
+    what: [...new Set(here.sort((a, b) => a.order - b.order).map((e) => e.what))].join(', '),
+    gap: Math.max(...here.map((e) => e.gap)),
+  }));
+}
+
+/**
+ * The snap point (from snapPoints) a pointer `x` px from the left of a strip `width` px wide snaps to: the nearest
+ * within 6 px, leaving out tries less than 24 px from their neighbours; null when none is, and the pointer moves freely.
+ * `part` is the strip's window ({ from, to } in ms, from dayPart).
+ *
+ * @returns { time, what } or null
+ */
+export function snapAt(points, x, width, part) {
+  if (!(width > 0)) return null;
+  const perPx = (part.to - part.from) / width;
+  let best = null;
+  let distance = SNAP_PX;
+  for (const point of points) {
+    if (point.gap < TICK_SNAP_PX * perPx) continue;
+    const d = Math.abs((point.time - part.from) / perPx - x);
+    if (d < distance || (!best && d === distance)) [best, distance] = [point, d];
+  }
+  return best && { time: best.time, what: best.what };
 }
 
 // Whole minutes between two moments as their clock times show them, at least 1.
@@ -567,22 +649,38 @@ function eventRange(start, end, { day, hass, open, short }) {
  * order: the timer or else the schedule (when the time is inside it), the wait for gas (the episode: its times, length,
  * failed tries and how it ended), heating on gas, heating on electric. The wait, gas and electric also count within
  * `slack` ms of the time; of several, the one the time is inside, else the nearest. Only events on the strip count, and
- * each row gives the whole event's times. Today's future has nothing yet.
+ * each row gives the whole event's times. Today's future has nothing yet. A `snapped` time is an edge (snapAt): what
+ * starts or ends in its minute counts as under it, the end included.
  *
  * @returns [{ kind: 'timer' | 'schedule' | 'wait' | 'gas' | 'electric', title, sub }]
  */
-export function pointRows({ time, day, part, episodes = [], timeline: plan = NO_TIMELINE, now, hass, slack = 0 }) {
+export function pointRows({
+  time,
+  day,
+  part,
+  episodes = [],
+  timeline: plan = NO_TIMELINE,
+  now,
+  hass,
+  slack = 0,
+  snapped = false,
+}) {
   if (now >= day.start && now < day.end && time > now) return [];
   const lang = hass.locale?.language || 'en';
   const number = new Intl.NumberFormat(lang);
   const shown = part || { from: day.start, to: day.end };
   const range = (start, end, open, short = false) => eventRange(start, end, { day, hass, open, short });
+  // The pointed span: the time, or a snapped edge's whole minute, where an end counts as well as a start.
+  const minute = floorMinute(time);
+  const misses = snapped
+    ? (s, e, near) => minute + MINUTE <= s - near || minute > e + near
+    : (s, e, near) => time < s - near || time >= e + near;
   const find = (list, span, near) => {
     let best = null;
     let distance = Infinity;
     for (const item of list) {
       const [s, e] = span(item);
-      if (s >= shown.to || e <= shown.from || time < s - near || time >= e + near) continue;
+      if (s >= shown.to || e <= shown.from || misses(s, e, near)) continue;
       const d = time < s ? s - time : time >= e ? time - e : -1;
       if (d < distance) [best, distance] = [item, d];
     }
@@ -631,30 +729,41 @@ export function pointRows({ time, day, part, episodes = [], timeline: plan = NO_
 
 /**
  * The pointer as the strips draw it: `point` from the card or the window, on `days` (their windows) showing `zoom`.
- * `at` is the line's place on every strip (percent of the strip), `head` the day as its strip names it and the time.
+ * `at` is the line's place on every strip (percent of the strip), `head` the day as its strip names it and the time,
+ * and `edge`, when the pointer snapped to one, what is there: the pop-up's head says 'Sat 12 · 6:20 PM · wait ended,
+ * gas started'.
  *
- * @returns { day, at, head, rows, flip }, or null when the day is not shown
+ * @returns { day, at, head, edge, rows, snapped, flip, touch }, or null when the day is not shown
  */
 export function pointView({ point, days, episodes, timeline: plan = NO_TIMELINE, now, hass, zoom = WHOLE_DAY }) {
   const day = point && days.find((d) => String(d.start) === point.day);
   if (!day) return null;
   const lang = hass.locale?.language || 'en';
-  const time = day.start + (point.minute / DAY_MINUTES) * (day.end - day.start);
+  const part = dayPart(day, zoom);
+  const { snap } = point;
+  const time = snap ? snap.time : day.start + (point.minute / DAY_MINUTES) * (day.end - day.start);
+  const label = dayLabel(day, now, lang, displayZone(hass));
   return {
     day: point.day,
-    at: percent(((point.minute - zoom.from) / (zoom.to - zoom.from)) * 100),
-    head: `${dayLabel(day, now, lang, displayZone(hass))} · ${dayTime(point.minute, hass)}`,
+    at: snap
+      ? percent(((snap.time - part.from) / (part.to - part.from)) * 100)
+      : percent(((point.minute - zoom.from) / (zoom.to - zoom.from)) * 100),
+    head: `${label} · ${snap ? clockTime(new Date(snap.time), hass) : dayTime(point.minute, hass)}`,
+    edge: snap ? snap.what : null,
     rows: pointRows({
       time,
       day,
-      part: dayPart(day, zoom),
+      part,
       episodes,
       timeline: plan,
       now,
       hass,
       slack: point.slack ?? 0,
+      snapped: Boolean(snap),
     }),
-    flip: Boolean(point.flip),
+    snapped: Boolean(snap),
+    flip: Boolean(point.flip) && !point.touch,
+    touch: Boolean(point.touch),
   };
 }
 
@@ -681,4 +790,39 @@ export function popupBelow({ strip, box, height, scrollBox = false }) {
   if ((want ? below : above) >= height) return want;
   if ((want ? above : below) >= height) return !want;
   return below > above;
+}
+
+/**
+ * Where the pop-up goes for a finger at `touch` ({ x, y } px) on a strip (`strip`: { left, top, right, bottom }), for a
+ * pop-up `size` ({ width, height }) that must stay inside `bounds` (the card, or the history's scroll box or window,
+ * which clip it). Above the strip, centred on the line as with a mouse (popupCentre, with `edge`, at `line` px from
+ * the strip's left; the touch point when not given), with its bottom at least 48 px above the touch point and 8 px
+ * above the strip. Where that doesn't fit, beside the finger at 32 px from it: on the left when the touch is in the
+ * right half of `bounds`, else on the right, or on the other side when that has more room and this one is narrower
+ * than the pop-up; as wide as the room allows (the caller sets that width, measures the height again and asks again),
+ * and as near the touch point's height as `bounds` allow.
+ *
+ * @returns { side: 'above' | 'left' | 'right', left, top, width } in the coordinates given
+ */
+export function touchPlacement({ touch, strip, size, bounds, line = touch.x - strip.left, edge = 0 }) {
+  const bottom = Math.min(touch.y - TOUCH_CLEAR_Y, strip.top - POPUP_GAP);
+  if (bottom - size.height >= bounds.top) {
+    const centre = strip.left + popupCentre(line, strip.right - strip.left, size.width, edge);
+    return { side: 'above', left: centre - size.width / 2, top: bottom - size.height, width: size.width };
+  }
+  const room = {
+    left: touch.x - TOUCH_CLEAR_X - bounds.left,
+    right: bounds.right - touch.x - TOUCH_CLEAR_X,
+  };
+  let side = touch.x > (bounds.left + bounds.right) / 2 ? 'left' : 'right';
+  const other = side === 'left' ? 'right' : 'left';
+  if (room[side] < size.width && room[other] > room[side]) side = other;
+  const width = Math.max(0, Math.min(size.width, room[side]));
+  const top = Math.max(bounds.top, Math.min(bounds.bottom - size.height, touch.y - size.height / 2));
+  return {
+    side,
+    left: side === 'left' ? touch.x - TOUCH_CLEAR_X - width : touch.x + TOUCH_CLEAR_X,
+    top,
+    width,
+  };
 }

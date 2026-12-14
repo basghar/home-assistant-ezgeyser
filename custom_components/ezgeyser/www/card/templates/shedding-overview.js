@@ -55,16 +55,26 @@ export const strip = (row, grid) => html`
 export const pointSlot = (row) => html`<div class="point" data-point="${row.key}"></div>`;
 
 // The pointer over one strip, from pointView(): the line (2 px on the pointed day, faint on the others), and on the
-// pointed day the marker and the pop-up above the strip (below it when `flip`). Neither takes the pointer.
+// pointed day the marker and the pop-up above the strip (below it when `flip`). Neither takes the pointer. The marker
+// is an outline, filled when the pointer snapped to an edge; then the head says what is there after the time, on the
+// same line when it fits, else on the next (where the separator before it is cut off).
+const MARK = html`<svg viewBox="0 0 10 7" preserveAspectRatio="none" aria-hidden="true"><path
+  d="M.75 .75H9.25L5 6.25Z" vector-effect="non-scaling-stroke"/></svg>`;
+// What is at the edge, each thing kept on one line: 'wait ended, gas started'.
+const edgeWords = (edge) =>
+  edge.split(', ').map((what, i, all) => (i ? html`, <span>${what}</span>` : html`<span>${what}</span>`));
 export const pointLayer = (point, hot) => html`
   <span class="point-clip"><span class="point-line${hot ? ' hot' : ''}" style="left: ${point.at}"></span></span>
   ${
     hot &&
     html`
-      <span class="point-mark${point.flip ? ' below' : ''}" style="left: ${point.at}"></span>
-      <div class="point-popup${point.flip ? ' below' : ''}" role="tooltip"
+      <span class="point-mark${point.flip ? ' below' : ''}${point.snapped ? ' snapped' : ''}"
+            style="left: ${point.at}">${MARK}</span>
+      <div class="point-popup${point.flip ? ' below' : ''}${point.touch ? ' touch' : ''}" role="tooltip"
            style="left: clamp(var(--point-edge), ${point.at}, calc(100% - var(--point-edge)))">
-        <div class="point-head">${point.head}</div>
+        <div class="point-head"><div class="point-head-line"><span>${point.head}</span>${
+          point.edge && html`<span class="point-edge"><span class="point-sep"> · </span>${edgeWords(point.edge)}</span>`
+        }</div></div>
         ${point.rows.map(
           (r) => html`
             <div class="point-row">

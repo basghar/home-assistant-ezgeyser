@@ -268,14 +268,51 @@ const SHED_NARROW = ['lsG','lsB','lsH','lsE'].flatMap(id => SHED_WIDTHS.map(() =
 // Either side of the widths where the footer takes a second and a third line; one row per card.
 const FOOTER_WIDTHS = [156,170,171,200,254,255,296];
 const FOOTER_CARDS = ['kitchen','studio','porch','garage'];
-// The pointer scenes' points (see SCENES): what is under the pointer on the design's days, from boardDay.
-const EVENING = {day:2, minute:1150, rows:['schedule','wait','electric']};
+// The pointer scenes' points (see SCENES): what is under the pointer on the design's days, from boardDay. A wait's
+// tries start 10 minutes and 3 seconds apart (WAIT + RETRY), so the evening that never got gas two days ago has its
+// try n at 6 PM + (n - 1) × 10:03; tryAt gives it in minutes after midnight.
+const tryAt = n => 1080 + (n - 1) * (WAIT + RETRY) / MINUTE;
+const EVENING = {day:2, minute:1160, rows:['schedule','wait','electric']};
+const EVENING_TEXT = /6 – 9 PM.*6:00 – 9:00 PM · 3 h · 18 failed tries.*6:30 – 8:35 PM · 2 h 5 m/;
+// Today's ongoing wait, pointed at 20 minutes after it started: within 6 px of its start on the card and the narrow
+// history, so it snaps there.
+const TODAY_WAIT = {day:0, minute:840, rows:['schedule','wait'], below:true, snap:{minute:820,
+  what:'wait started, try 1 failed'}, text:/12 PM – now.*1:40 PM – now · 30 min · 3 failed tries/};
 const POINT_CARD = [{day:1, minute:600, rows:[]}, {day:1, minute:5, rows:[]}, {day:2, minute:1435, rows:[]},
-  {day:0, minute:840, rows:['schedule','wait'], below:true, text:/12 PM – now.*1:40 PM – now · 30 min · 3 failed tries/},
-  {...EVENING, touch:true}];
-const POINT_HISTORY = [{day:3, minute:5, rows:[]}, {day:4, minute:1438, rows:[]},
-  {day:0, minute:840, rows:['schedule','wait'], below:true}, {...EVENING, touch:true},
-  {...EVENING, text:/6 – 9 PM.*6:00 – 9:00 PM · 3 h · 18 failed tries.*6:30 – 8:35 PM · 2 h 5 m/}];
+  TODAY_WAIT, {...EVENING, touch:true, place:'above'}];
+const POINT_HISTORY = [{day:3, minute:5, rows:[]}, {day:4, minute:1438, rows:[]}, TODAY_WAIT,
+  {...EVENING, touch:true, place:'above'}, {...EVENING, minute:1155, text:EVENING_TEXT}];
+// A finger (`place`: where its pop-up must go): on the card's top strip, with no room above inside the card, near its
+// left end (the morning wait, snapped to 5 AM) and its right (the ongoing wait, snapped to 1:40 PM), so beside the
+// finger, on the side away from the card's edge; on the bottom strip near either end, above the finger. In the
+// history, on the top row of the 30-day scroll box (beside the finger) and near either end of a row of 7 days (above).
+const TOUCH_EARLY = {day:0, minute:305, touch:true, place:'right', rows:['schedule','wait'],
+  snap:{minute:300, what:'schedule started, wait started, try 1 failed'}};
+const TOUCH_LATE = {...TODAY_WAIT, minute:845, touch:true, place:'left', below:false};
+const TOUCH_CARD = [TOUCH_EARLY, TOUCH_EARLY, TOUCH_LATE, TOUCH_LATE,
+  {day:2, minute:302, touch:true, place:'above', rows:['schedule','gas'], snap:{minute:300, what:'schedule started, gas started'}},
+  {day:2, minute:1435, touch:true, place:'above', rows:[]}];
+const TOUCH_TOP_ROW = {...TODAY_WAIT, touch:true, place:'left', below:false};
+const TOUCH_HISTORY = [TOUCH_TOP_ROW, TOUCH_TOP_ROW, {day:3, minute:15, touch:true, place:'above', rows:[]},
+  {day:3, minute:1425, touch:true, place:'above', rows:[]}];
+// Snapping to edges, yesterday and two days ago: to where the gas started in the morning (7:35 AM) and where it stopped
+// (7:55 AM), both inside the 5 – 9 AM schedule; to where yesterday's evening wait ended as the gas lit (6:20 PM, the try
+// after the second failed one: 6:20:06); and, on the whole day, not to a try two days ago, which is 10 minutes from the
+// next. Zoomed to 6 – 9 PM wide (5.5 px a minute) the tries snap: try 9 at 7:20:24 PM; and halfway between two tries the
+// pointer is free.
+const SNAP_START = {day:1, minute:457, rows:['schedule','gas'], snap:{minute:455, what:'gas started'},
+  text:/5 – 9 AM.*7:35 – 7:55 AM · 20 min/};
+const SNAP_END = {day:1, minute:477, rows:['schedule','gas'], snap:{minute:475, what:'gas stopped'},
+  text:/5 – 9 AM.*7:35 – 7:55 AM · 20 min/};
+const SNAP_LIT = {day:1, minute:1101, rows:['schedule','wait','gas'], snap:{minute:1100.1, what:'wait ended, gas started'},
+  text:/6 – 9 PM.*6:00 – 6:20 PM · 20 min · 2 failed tries.*6:20 – 7:10 PM · 50 min/};
+const NO_TICK = {...EVENING, minute:1170, text:EVENING_TEXT};
+// On the card its three rows and two-line head don't fit above yesterday's strip, so the pop-up goes below it.
+const SNAP_LIT_CARD = {...SNAP_LIT, below:true};
+const SNAP_CARD = [SNAP_START, SNAP_END, SNAP_LIT_CARD, NO_TICK];
+const SNAP_HISTORY = [SNAP_START, SNAP_END, SNAP_LIT, NO_TICK];
+const SNAP_ZOOMED = [{...EVENING, minute:tryAt(9) + .5, snap:{minute:tryAt(9), what:'try 9 failed'}, text:EVENING_TEXT},
+  {...EVENING, minute:1155, text:EVENING_TEXT}];
 // The README scenes (`readme`) are captured on a transparent page. Each card state is one 360 px card, so they all come
 // out the same size, and so does each details window.
 const SCENES = {
@@ -355,13 +392,16 @@ const SCENES = {
   // Pointing at a strip (the Point and PointCard boards): `point` is each card's pointer, driven by real pointer events
   // on a strip, as { day: the strip, 0 for today; minute: after midnight; touch: a finger pressing, not a mouse }, with
   // what it must show: `rows` the pop-up's keys in order, `text` words the pop-up must hold, `below` the pop-up under
-  // the strip. The history page and the card on the evening two days ago that never got gas, at 7:10 PM: inside the
-  // 6 – 9 PM schedule, the wait and the electric backup, in dark as the boards.
+  // the strip, and `snap` the edge the line must snap to ({ minute: its moment, what: the words after the time }),
+  // without which it must stay free. The history page on the evening two days ago that never got gas, snapped to
+  // 6:30 PM, where the fourth try failed and the electric backup started: inside the 6 – 9 PM schedule, the wait and
+  // the electric backup, in dark as the boards. The card on yesterday evening, snapped to 6:20 PM, where the wait ended
+  // as the gas lit.
   'load-shedding-history-point': {dark:true, readme:true, columns:[1200], cards:['shedMaster'], shedding:true,
-    history:['week'], point:[{day:2, minute:1150, rows:['schedule','wait','electric'],
-      text:/6 – 9 PM.*6:00 – 9:00 PM · 3 h · 18 failed tries.*6:30 – 8:35 PM · 2 h 5 m/}]},
+    history:['week'], point:[{day:2, minute:1111, rows:['schedule','wait','electric'],
+      snap:{minute:1110, what:'try 4 failed, electric started'}, text:EVENING_TEXT}]},
   'load-shedding-card-point': {dark:true, readme:true, columns:[345], cards:['shedMaster'], shedding:true,
-    point:[{day:2, minute:1150, rows:['schedule','wait','electric']}]},
+    point:[SNAP_LIT_CARD]},
   // The card pointing at empty time (the PointCard board's second card), at either end of the day (the pop-up kept
   // inside), at today's ongoing wait on the top strip (the pop-up below it, with nothing above), and pressed by a finger
   // at 300 px. The history at 440 and 1200 px at either end of the day, 30 days scrolling with today, the top row of the
@@ -377,6 +417,31 @@ const SCENES = {
   'shedding-history-point-check-dark': {dark:true, columns:[440,1200,440,300,1200], cards:Array(5).fill('shedMaster'),
     shedding:true, history:['week','week','month','week','week'], zoom:[null, null, null, null, {set:[1140, 1200]}],
     point:POINT_HISTORY},
+  // Snapping (SNAP_CARD, SNAP_HISTORY, SNAP_ZOOMED): to a start, to an end, to a wait's end where the gas lit, and not
+  // to a try on the whole day, on the card at 345 and 300 px and in the history at 800 and 440 px; in the history zoomed
+  // to 6 – 9 PM at 1200 px, to a try, and free between two. Not in the README.
+  'shedding-card-snap-check': {dark:false, columns:[345,345,345,300], cards:Array(4).fill('shedMaster'), shedding:true,
+    point:SNAP_CARD},
+  'shedding-card-snap-check-dark': {dark:true, columns:[345,345,345,300], cards:Array(4).fill('shedMaster'),
+    shedding:true, point:SNAP_CARD},
+  'shedding-history-snap-check': {dark:false, columns:[800,800,800,440], cards:Array(4).fill('shedMaster'),
+    shedding:true, history:Array(4).fill('week'), point:SNAP_HISTORY},
+  'shedding-history-snap-check-dark': {dark:true, columns:[800,800,800,440], cards:Array(4).fill('shedMaster'),
+    shedding:true, history:Array(4).fill('week'), point:SNAP_HISTORY},
+  'shedding-history-snap-zoom-check': {dark:false, columns:[1200,1200], cards:Array(2).fill('shedMaster'), shedding:true,
+    history:['week','week'], zoom:[{pick:[1080, 1260]}, {pick:[1080, 1260]}], point:SNAP_ZOOMED},
+  'shedding-history-snap-zoom-check-dark': {dark:true, columns:[1200,1200], cards:Array(2).fill('shedMaster'),
+    shedding:true, history:['week','week'], zoom:[{pick:[1080, 1260]}, {pick:[1080, 1260]}], point:SNAP_ZOOMED},
+  // Pointing by touch (TOUCH_CARD, TOUCH_HISTORY): the card at 345 and 300 px, the history at 440 and 300 px. Not in
+  // the README.
+  'shedding-card-touch-check': {dark:false, columns:[345,300,345,300,300,300], cards:Array(6).fill('shedMaster'),
+    shedding:true, point:TOUCH_CARD},
+  'shedding-card-touch-check-dark': {dark:true, columns:[345,300,345,300,300,300], cards:Array(6).fill('shedMaster'),
+    shedding:true, point:TOUCH_CARD},
+  'shedding-history-touch-check': {dark:false, columns:[440,300,440,440], cards:Array(4).fill('shedMaster'), shedding:true,
+    history:['month','month','week','week'], point:TOUCH_HISTORY},
+  'shedding-history-touch-check-dark': {dark:true, columns:[440,300,440,440], cards:Array(4).fill('shedMaster'),
+    shedding:true, history:['month','month','week','week'], point:TOUCH_HISTORY},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -606,17 +671,21 @@ function checkHistory(cards, scene) {
 }
 
 // What a pointed strip must show (the scene's `point`), on the card or in the history window (`container`, showing
-// `zoom`): one pop-up, on the pointed day and outside any button, saying that day and time and the rows the scene
-// expects, in full, inside the card or the window (and the scroll box), above the strip or below it as the scene says
-// and clear of its marker; the marker centred on the time against the strip's edge; and a line on every strip at the
-// time, the strip's height, 2 px on the pointed one.
+// `zoom`): one pop-up, on the pointed day and outside any button, saying that day and time (and, snapped, what is at the
+// edge) and the rows the scene expects, in full, inside the card or the window (and the scroll box), above the strip or
+// below it as the scene says and clear of its marker; the marker centred on the time against the strip's edge, an
+// outline 10 × 7 px when free and filled 12 × 8 px when snapped; and a line on every strip at the time, the strip's
+// height, 2 px on the pointed one, which when snapped sits exactly on the edge drawn on the strip (a bar's end or a
+// tick). By touch, the pop-up keeps clear of a 44 px circle round the finger and goes where the scene says: above the
+// finger with its bottom 48 px over the touch point, or beside it, 32 px from it, never below; the marker stays above
+// the strip.
 const pointX = (rect, minutes, zoom) => rect.left + (minutes - zoom[0]) / (zoom[1] - zoom[0]) * rect.width;
 const clockOf = minutes => new Date(2026, 0, 1, Math.floor(minutes / 60), minutes % 60)
   .toLocaleTimeString('en', {hour:'numeric', minute:'2-digit'});
 const words = text => text.replace(/\s+/g, ' ').trim();
 function checkPoint(container, frame, point, zoom, at) {
   const problems = [], strips = [...container.querySelectorAll('.strip')], strip = strips[point.day];
-  const s = strip.getBoundingClientRect(), x = pointX(s, point.minute, zoom);
+  const minute = point.snap?.minute ?? point.minute, s = strip.getBoundingClientRect(), x = pointX(s, minute, zoom);
   const popups = container.querySelectorAll('.point-popup');
   if (popups.length !== 1) return [`${at}: ${popups.length} pop-ups`];
   const popup = popups[0], p = popup.getBoundingClientRect(), slot = popup.closest('.point');
@@ -624,7 +693,8 @@ function checkPoint(container, frame, point, zoom, at) {
   if (popup.closest('button')) problems.push(`${at}: the pop-up is inside a button`);
   const label = (strip.closest('.day') || strip.closest('.day-row')).querySelector('.day-label, .day-name').textContent;
   const head = words(popup.querySelector('.point-head').textContent);
-  if (head !== words(`${label} · ${clockOf(point.minute)}`)) problems.push(`${at}: the pop-up says ${head}`);
+  const said = `${label} · ${clockOf(Math.floor(minute))}${point.snap ? ` · ${point.snap.what}` : ''}`;
+  if (head !== words(said)) problems.push(`${at}: the pop-up says ${head}`);
   const keys = [...popup.querySelectorAll('.point-key')].map(k => k.classList[1]).join();
   if (keys !== point.rows.join()) problems.push(`${at}: the pop-up shows ${keys || 'nothing'}`);
   if (point.text && !point.text.test(words(popup.textContent))) problems.push(`${at}: the pop-up says ${words(popup.textContent)}`);
@@ -639,19 +709,46 @@ function checkPoint(container, frame, point, zoom, at) {
       problems.push(`${at}: the pop-up leaves the ${what}`);
     }
   }
-  const below = p.top >= s.bottom - .5;
-  if (below !== Boolean(point.below)) problems.push(`${at}: the pop-up is ${below ? 'below' : 'above'} the strip`);
-  const m = slot.querySelector('.point-mark').getBoundingClientRect();
+  const below = p.top >= s.bottom - .5, side = point.touch ? popup.dataset.side : null;
+  if (!point.touch && below !== Boolean(point.below)) problems.push(`${at}: the pop-up is ${below ? 'below' : 'above'} the strip`);
+  const mark = slot.querySelector('.point-mark'), m = mark.getBoundingClientRect();
+  if (point.touch) {
+    const tx = pointX(s, point.minute, zoom), ty = s.top + s.height / 2;
+    const near = Math.hypot(Math.max(p.left - tx, 0, tx - p.right), Math.max(p.top - ty, 0, ty - p.bottom));
+    if (near < 22) problems.push(`${at}: the pop-up is ${near.toFixed(1)} px from the finger`);
+    if (side !== point.place) problems.push(`${at}: the pop-up is ${side}, not ${point.place}`);
+    const clear = {above:p.bottom <= ty - 48 + .5 && p.bottom <= m.top + .5, left:p.right <= tx - 32 + .5,
+      right:p.left >= tx + 32 - .5}[side];
+    if (!clear) problems.push(`${at}: the pop-up is too near the finger (${side})`);
+  }
   if (Math.abs(m.left + m.width / 2 - x) > 1) problems.push(`${at}: the marker is off the time`);
-  if (below ? Math.abs(m.top - s.bottom) > .5 || p.top < m.bottom - .5 : Math.abs(m.bottom - s.top) > .5 || p.bottom > m.top + .5) {
+  const filled = getComputedStyle(mark.querySelector('svg')).fill !== 'none';
+  const size = `${Math.round(m.width)} × ${Math.round(m.height)}`;
+  if (mark.classList.contains('snapped') !== Boolean(point.snap) || filled !== Boolean(point.snap)
+    || size !== (point.snap ? '12 × 8' : '10 × 7')) {
+    problems.push(`${at}: the marker is ${filled ? 'filled' : 'an outline'}, ${size} px`);
+  }
+  if (point.snap) {
+    // The nearest edge drawn on the strip: either end of a band or a bar, or a tick's left (its time).
+    const line = slot.querySelector('.point-line').getBoundingClientRect(), centre = line.left + line.width / 2;
+    const edges = [...strip.querySelectorAll('.band, .wait, .gas, .electric')].flatMap(e => {
+      const r = e.getBoundingClientRect();
+      return [r.left, r.right];
+    }).concat([...strip.querySelectorAll('.tick')].map(e => e.getBoundingClientRect().left));
+    const off = Math.min(...edges.map(e => Math.abs(e - centre)));
+    if (off > .5) problems.push(`${at}: the snapped line is ${off.toFixed(2)} px off the nearest edge`);
+  }
+  if (point.touch) {
+    if (Math.abs(m.bottom - s.top) > .5) problems.push(`${at}: the marker is off the strip`);
+  } else if (below ? Math.abs(m.top - s.bottom) > .5 || p.top < m.bottom - .5 : Math.abs(m.bottom - s.top) > .5 || p.bottom > m.top + .5) {
     problems.push(`${at}: the marker is off the strip or under the pop-up`);
   }
-  if (below ? p.top < s.bottom : p.bottom > s.top) problems.push(`${at}: the pop-up covers the strip`);
+  if (!point.touch && (below ? p.top < s.bottom : p.bottom > s.top)) problems.push(`${at}: the pop-up covers the strip`);
   strips.forEach((other, k) => {
     const lines = (other.closest('.day-head') || other.closest('.day-row')).querySelectorAll('.point-line');
     const r = other.getBoundingClientRect(), l = lines[0]?.getBoundingClientRect();
     if (lines.length !== 1) problems.push(`${at}: ${lines.length} lines on strip ${k}`);
-    else if (Math.abs(l.left + l.width / 2 - pointX(r, point.minute, zoom)) > 1 || Math.abs(l.top - r.top) > .5
+    else if (Math.abs(l.left + l.width / 2 - pointX(r, minute, zoom)) > 1 || Math.abs(l.top - r.top) > .5
       || Math.abs(l.bottom - r.bottom) > .5 || Math.round(l.width) !== (k === point.day ? 2 : 1)) {
       problems.push(`${at}: the line on strip ${k} is not at the time`);
     }

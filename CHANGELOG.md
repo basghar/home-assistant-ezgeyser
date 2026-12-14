@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.5 (2026-12-14)
+
+- Load shedding card and history: the pointer snaps to the start or end of an event within 6 px, so you can read its
+  exact minute: the schedule, the timer, a wait, gas, electric, and each failed try once zoomed in far enough to tell
+  them apart. A snapped line has a filled marker, and the pop-up names what happens then, such as "wait ended, gas
+  started" or "try 4 failed".
+- On a touch screen the pop-up no longer sits under your finger: it goes well above the touch point, or beside it
+  when there is no room above.
+
 ## 0.8.4 (2026-12-14)
 
 - Load shedding card and history: point at a day strip to see what happened at that moment. A line marks the time on
