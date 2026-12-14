@@ -38,9 +38,9 @@ const header = ({ name, shedding }) => html`
 const bar = (kind) => (b) => html`<span class="${kind}" style="left: ${b.left}; width: ${b.width}"></span>`;
 
 // A day strip, back to front, from a row of dayRows(); `grid` is where its grid lines go. Screen readers hear the row's
-// words instead.
+// words instead. `data-strip` is the day the pointer points at over it.
 export const strip = (row, grid) => html`
-  <span class="strip" aria-hidden="true">
+  <span class="strip" data-strip="${row.key}" aria-hidden="true">
     ${row.bands.map((b) => html`<span class="band ${b.kind}" style="left: ${b.left}; width: ${b.width}"></span>`)}
     ${grid.map((g) => html`<span class="grid" style="left: ${g.left}"></span>`)}
     ${row.wait.map(bar('wait'))}
@@ -50,6 +50,32 @@ export const strip = (row, grid) => html`
     ${row.veil && html`<span class="veil" style="left: ${row.veil.left}; width: ${row.veil.width}"></span>`}
     ${row.now && html`<span class="now" style="left: ${row.now.left}"></span>`}
   </span>`;
+
+// Where the pointer draws over a day's strip: an empty box laid over the strip, which the card fills with pointLayer().
+export const pointSlot = (row) => html`<div class="point" data-point="${row.key}"></div>`;
+
+// The pointer over one strip, from pointView(): the line (2 px on the pointed day, faint on the others), and on the
+// pointed day the marker and the pop-up above the strip (below it when `flip`). Neither takes the pointer.
+export const pointLayer = (point, hot) => html`
+  <span class="point-clip"><span class="point-line${hot ? ' hot' : ''}" style="left: ${point.at}"></span></span>
+  ${
+    hot &&
+    html`
+      <span class="point-mark${point.flip ? ' below' : ''}" style="left: ${point.at}"></span>
+      <div class="point-popup${point.flip ? ' below' : ''}" role="tooltip"
+           style="left: clamp(var(--point-edge), ${point.at}, calc(100% - var(--point-edge)))">
+        <div class="point-head">${point.head}</div>
+        ${point.rows.map(
+          (r) => html`
+            <div class="point-row">
+              <span class="point-key ${r.kind}"></span>
+              <span class="point-text"><span class="point-title">${r.title}</span><span class="point-sub">${
+                r.sub
+              }</span></span>
+            </div>`,
+        )}
+      </div>`
+  }`;
 
 // The card always shows the whole day: grid lines at 6 AM, noon and 6 PM.
 const CARD_GRID = [{ left: '25%' }, { left: '50%' }, { left: '75%' }];
@@ -66,9 +92,11 @@ const episode = (e) => html`
     </div>
   </div>`;
 
-// Every day's list is in the markup, so each button's aria-controls names an element; only the open one shows.
+// Every day's list is in the markup, so each button's aria-controls names an element; only the open one shows. The
+// pointer's box is beside the button, so a screen reader never reads the pop-up as part of the button's name.
 const day = (row, open) => html`
   <div class="day">
+    <div class="day-head">
     <button type="button" class="day-button" data-day="${row.key}" aria-expanded="${open ? 'true' : 'false'}"
             aria-controls="${panelId(row.key)}" aria-label="${row.spoken}">
       <span class="day-line">
@@ -78,6 +106,8 @@ const day = (row, open) => html`
       </span>
       ${strip(row, CARD_GRID)}
     </button>
+    ${pointSlot(row)}
+    </div>
     <div class="episodes" id="${panelId(row.key)}"${open ? '' : html` hidden`}>
       ${row.episodes.length ? row.episodes.map(episode) : html`<div class="empty">No load shedding this day</div>`}
     </div>

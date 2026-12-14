@@ -16,7 +16,10 @@ function fakeElement() {
     set innerHTML(value) {
       this.html = value;
       this.writes++;
+      this.boxes = {};
     },
+    // The pointer's boxes over the strips, one per data-point in the markup, kept until the markup is written again.
+    boxes: {},
     get innerHTML() {
       return this.html;
     },
@@ -34,6 +37,11 @@ function fakeElement() {
     },
     querySelectorAll(selector) {
       const name = /^\[([\w-]+)\]$/.exec(selector)?.[1];
+      if (name === 'data-point') {
+        return [...element.html.matchAll(/data-point="([^"]+)"/g)].map(
+          ([, key]) => (element.boxes[key] ||= pointBox(key)),
+        );
+      }
       return [...element.html.matchAll(new RegExp(`${name}="([^"]+)"`, 'g'))].map((m) => ({
         dataset: { [camel(name)]: m[1] },
         focus: () => (element.focused = `[${name}="${m[1]}"]`),
@@ -60,6 +68,16 @@ function fakeElement() {
   };
   return element;
 }
+// A box the pointer draws in: what the card wrote into it, and how often.
+const pointBox = (key) => ({
+  dataset: { point: key },
+  html: '',
+  writes: 0,
+  set innerHTML(value) {
+    this.html = value;
+    this.writes++;
+  },
+});
 class Element {
   attachShadow() {
     const parts = {
@@ -332,12 +350,12 @@ test('loads the history once, then shows the header, badge, three day rows, axis
   assert.match(buttons[2], /aria-label="Sun 6: no waiting for gas, gas none, electric none"/);
   assert.match(
     html,
-    /<span class="day-line"><span class="day-label today">Today<\/span><span class="day-waited">Waited 42 min<\/span><svg class="chevron"[^>]*><path d="M6 9l6 6l6-6"\/><\/svg><\/span><span class="strip" aria-hidden="true">/,
+    /<span class="day-line"><span class="day-label today">Today<\/span><span class="day-waited">Waited 42 min<\/span><svg class="chevron"[^>]*><path d="M6 9l6 6l6-6"\/><\/svg><\/span><span class="strip" data-strip="\d+" aria-hidden="true">/,
   );
   assert.equal(count(html, /<div class="episodes" id="episodes-\d+" hidden>/g), 3);
-  assert.equal(count(html, /<span class="strip" aria-hidden="true">/g), 3);
+  assert.equal(count(html, /<span class="strip" data-strip="\d+" aria-hidden="true">/g), 3);
   // The strips: the whole day, the grid at 6 AM, noon and 6 PM, then the layers back to front.
-  const strips = html.split('<span class="strip" aria-hidden="true">').slice(1);
+  const strips = html.split(/<span class="strip" data-strip="\d+" aria-hidden="true">/).slice(1);
   const today = strips[0].split('</button>')[0];
   const monday = strips[1].split('</button>')[0];
   assert.match(
@@ -643,7 +661,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   );
   assert.match(
     byDay,
-    /aria-label="Mon 7: waited 1 hour 37 minutes for gas, gas 40 minutes, electric 35 minutes"><div class="day-line"><span class="day-name">Mon 7<\/span><span class="day-stats"><span class="stat-wait">Waited 1 h 37 m<\/span><span class="stat"><span class="stat-key gas"><\/span>40 min<\/span><span class="stat"><span class="stat-key electric"><\/span>35 min<\/span><\/span><\/div><span class="strip" aria-hidden="true"><span class="band schedule"/,
+    /aria-label="Mon 7: waited 1 hour 37 minutes for gas, gas 40 minutes, electric 35 minutes"><div class="day-line"><span class="day-name">Mon 7<\/span><span class="day-stats"><span class="stat-wait">Waited 1 h 37 m<\/span><span class="stat"><span class="stat-key gas"><\/span>40 min<\/span><span class="stat"><span class="stat-key electric"><\/span>35 min<\/span><\/span><\/div><span class="strip" data-strip="\d+" aria-hidden="true"><span class="band schedule"/,
   );
   assert.match(
     byDay,
@@ -1276,4 +1294,188 @@ test('the layout follows the window width: the design page, narrow under 360 px;
   // The markup holds both episode row forms; the stylesheet picks.
   assert.match(t.content(), /class="episode-inline"/);
   assert.match(t.content(), /class="episode-time"/);
+});
+
+// Pointer events over a strip: `key` the day, at `minutes` after midnight on a strip `width` px wide from x = 100.
+function pointing(listeners, width) {
+  return (type, key, minutes, more = {}) =>
+    listeners[type]({
+      type,
+      pointerId: 4,
+      pointerType: 'mouse',
+      button: 0,
+      clientX: 100 + (minutes / 1440) * width,
+      target: {
+        closest: (selector) =>
+          selector === '[data-strip]' && key
+            ? { dataset: { strip: key }, getBoundingClientRect: () => ({ left: 100, width, top: 0, bottom: 32 }) }
+            : null,
+      },
+      relatedTarget: null,
+      ...more,
+    });
+}
+const popupOf = (box) => /<div class="point-popup[^"]*" role="tooltip"[^>]*>(.*)<\/div>$/.exec(box.html)?.[1];
+const textOf = (markup) =>
+  markup
+    ?.replace(/<[^>]+>/g, ' ')
+    .replace(/ +/g, ' ')
+    .trim();
+
+test('pointing at a card strip: a line on every strip, the pop-up beside the button; redrawn only for a new minute', async () => {
+  const t = setup();
+  await flush();
+  const html = t.html();
+  // The pointer's box follows each day's button, outside it.
+  for (const key of DAY_KEYS) {
+    assert.match(html, new RegExp(`</button><div class="point" data-point="${key}"></div></div><div class="episodes"`));
+  }
+  const point = pointing(t.card.haCard.listeners, 288);
+  const writes = t.card.haCard.writes;
+  // 2:30 PM yesterday, inside the 2 – 3 PM timer and the lit wait; the card rounds to 5 minutes.
+  point('pointermove', MON, 871);
+  const boxes = t.card.haCard.boxes;
+  assert.equal(t.card.haCard.writes, writes, 'the card itself is not written again');
+  assert.equal(
+    textOf(popupOf(boxes[MON])),
+    'Mon 7 · 2:30 PM Timer 2 – 3 PM Waiting for gas · then lit 2:20 – 2:50 PM · 30 min · 3 failed tries',
+  );
+  assert.match(boxes[MON].html, /<span class="point-line hot" style="left: 60\.42%">/);
+  assert.match(
+    boxes[MON].html,
+    /<span class="point-mark" style="left: 60\.42%"><\/span><div class="point-popup" role="tooltip"/,
+  );
+  for (const key of [TODAY, SUN]) {
+    assert.equal(
+      boxes[key].html,
+      '<span class="point-clip"><span class="point-line" style="left: 60.42%"></span></span>',
+    );
+  }
+  // Moving within the same minute writes nothing; a new minute writes again.
+  const before = DAY_KEYS.map((key) => boxes[key].writes);
+  point('pointermove', MON, 869);
+  assert.deepEqual(
+    DAY_KEYS.map((key) => boxes[key].writes),
+    before,
+  );
+  // Empty time: the day and the time alone.
+  point('pointermove', SUN, 600);
+  assert.equal(textOf(popupOf(boxes[SUN])), 'Sun 6 · 10:00 AM');
+  assert.doesNotMatch(boxes[MON].html, /point-popup|hot/);
+  // Moving off the strip inside the card, or out of the card, takes it away.
+  point('pointermove', null, 600);
+  assert.deepEqual(
+    DAY_KEYS.map((key) => boxes[key].html),
+    ['', '', ''],
+  );
+  point('pointermove', SUN, 600);
+  point('pointerout', SUN, 600, { relatedTarget: { closest: () => null } });
+  assert.equal(boxes[SUN].html, '');
+  // A mouse keeps it when the button goes up.
+  point('pointermove', SUN, 600);
+  point('pointerup', SUN, 600);
+  assert.match(boxes[SUN].html, /point-popup/);
+});
+
+test('pointing by touch: press and slide, gone when the finger lifts; a tap still opens the day', async () => {
+  const t = setup();
+  await flush();
+  const point = pointing(t.card.haCard.listeners, 288);
+  const touch = { pointerType: 'touch' };
+  point('pointerdown', TODAY, 600, touch);
+  // 10 AM today: inside the ongoing wait (since 9:41 AM, 3 failed tries so far), past the schedule.
+  assert.equal(
+    textOf(popupOf(t.card.haCard.boxes[TODAY])),
+    'Today · 10:00 AM Waiting for gas · ongoing 9:41 AM – now · 32 min · 3 failed tries',
+  );
+  point('pointermove', TODAY, 400, touch);
+  // 6:40 AM: 3 px are 15 minutes on the card, so the 6:48 AM wait counts.
+  assert.equal(
+    textOf(popupOf(t.card.haCard.boxes[TODAY])),
+    'Today · 6:40 AM Schedule 6 – 8 AM Waiting for gas · then lit 6:48 – 6:58 AM · 10 min · 1 failed try',
+  );
+  // A finger leaving the strip keeps it; lifting takes it away, as does a cancel (a swipe that scrolls).
+  point('pointerout', TODAY, 400, touch);
+  assert.match(t.card.haCard.boxes[TODAY].html, /point-popup/);
+  point('pointerup', TODAY, 400, touch);
+  assert.equal(t.card.haCard.boxes[TODAY].html, '');
+  point('pointerdown', TODAY, 400, touch);
+  point('pointercancel', TODAY, 400, touch);
+  assert.equal(t.card.haCard.boxes[TODAY].html, '');
+  // The future of today has nothing yet: the time alone.
+  point('pointerdown', TODAY, 1200, touch);
+  assert.equal(textOf(popupOf(t.card.haCard.boxes[TODAY])), 'Today · 8:00 PM');
+  // A tap on the strip still opens the day; the pointer is drawn again into the new markup.
+  t.tap(TODAY);
+  assert.match(t.html(), new RegExp(`data-day="${TODAY}" aria-expanded="true"`));
+  assert.equal(textOf(popupOf(t.card.haCard.boxes[TODAY])), 'Today · 8:00 PM');
+  // A new history (the refresh every 15 minutes while on screen) takes the pointer away.
+  t.card.connectedCallback();
+  mock.timers.tick(REFRESH_MS);
+  await flush();
+  assert.equal(t.calls.length, 2);
+  assert.equal(t.card.haCard.boxes[TODAY].html, '');
+  t.card.disconnectedCallback();
+});
+
+test('pointing in the history window: to the minute, never on the zoom bar, gone when the zoom or range changes', async () => {
+  const t = await openWindow();
+  await flush();
+  const point = pointing(t.card.window.listeners, 1440);
+  const boxes = () => t.card.content.boxes;
+  assert.match(
+    t.content(),
+    new RegExp(
+      `<span class="strip" data-strip="${MON}" aria-hidden="true">.*?</span><div class="point" data-point="${MON}"></div></div>`,
+    ),
+  );
+  // A pixel is a minute here, so the time is exact: 10:37 PM yesterday, in the schedule, the stopped wait and electric.
+  point('pointermove', MON, 1357);
+  assert.equal(
+    textOf(popupOf(boxes()[MON])),
+    'Mon 7 · 10:37 PM Schedule 10 – 11:30 PM Waiting for gas · stopped trying 10:05 – 11:12 PM · 1 h 7 m · 7 failed tries ' +
+      'Heating on electric 10:35 – 11:10 PM · 35 min',
+  );
+  // A line on each of the 4 days with history.
+  assert.equal(
+    count(
+      Object.values(boxes())
+        .map((b) => b.html)
+        .join(''),
+      /class="point-line/g,
+    ),
+    4,
+  );
+  // The zoom bar has no pop-up: the pointer goes as it moves there.
+  point('pointermove', null, 600, {
+    target: { closest: (selector) => (selector === '[data-zoom-bar]' ? {} : null) },
+  });
+  assert.equal(
+    Object.values(boxes())
+      .map((b) => b.html)
+      .join(''),
+    '',
+  );
+  // A zoom takes the pointer away; so does a new range.
+  point('pointermove', MON, 1357);
+  t.card._setZoom({ from: 1320, to: 1380 });
+  assert.equal(
+    Object.values(t.card.content.boxes)
+      .map((b) => b.html)
+      .join(''),
+    '',
+  );
+  point('pointermove', MON, 504); // 504 px of 1440: 21 minutes into the hour.
+  // In the zoom the strip is 60 minutes wide; the rows still give the whole events' times.
+  assert.match(
+    textOf(popupOf(boxes()[MON])),
+    /^Mon 7 · 10:21 PM Schedule 10 – 11:30 PM Waiting for gas · stopped trying 10:05 – 11:12 PM/,
+  );
+  t.click({ 'data-preset': 'today' });
+  assert.equal(
+    Object.values(t.card.content.boxes)
+      .map((b) => b.html)
+      .join(''),
+    '',
+  );
 });

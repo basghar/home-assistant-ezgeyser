@@ -213,6 +213,15 @@ export function joinTimes(from, to) {
   return `${a && b && a[2] === b[2] ? a[1] : from} – ${to}`;
 }
 
+// A time `minutes` after midnight as the user's clock shows it; both ends of the day are 12 AM.
+export function dayTime(minutes, hass) {
+  const utc = { locale: { ...hass.locale, time_zone: 'server' }, config: { time_zone: 'UTC' } };
+  return clockTime(new Date(minutes * MINUTE), utc);
+}
+
+// A 12-hour time on the hour without its minutes: '5 AM'. A 24-hour time stays as it is.
+export const shortTime = (time) => time.replace(/^(\d{1,2}):00(?=\D)/, '$1');
+
 // Clock times for both ends of an episode.
 export function timeRange(episode, hass) {
   const from = clockTime(new Date(episode.start), hass);
@@ -498,4 +507,178 @@ export function overviewView({ episodes, timeline: plan = NO_TIMELINE, days, now
   const rows = dayRows({ episodes, timeline: plan, days, now, hass });
   const minutes = rows.reduce((sum, row) => sum + row.minutes.wait, 0);
   return { rows, total: minutes ? shortDuration(minutes, lang) : null };
+}
+
+// Pointing at a strip (hover, or press and slide on touch): a line at the time under the pointer on every shown day, and
+// on the pointed day a pop-up saying what was happening then. The card and the history window keep the pointer as
+// { day: the day's key, minute: after midnight, flip: the pop-up goes below the strip, slack: ms that equal 3 px }.
+
+// An event this close to the pointer, in pixels, counts as under it, so a short bar can still be hit.
+export const POINT_SLACK_PX = 3;
+// The pop-up's room: 8 px between it and the strip, and in the history's scroll box it goes below a strip less than
+// 150 px below the box's top.
+export const POPUP_GAP = 8;
+export const POPUP_FLIP_PX = 150;
+// Where a pixel is more than this many minutes, the pointed time rounds to 5 minutes; otherwise to the minute.
+const FINE_LIMIT = 2;
+const COARSE_STEP = 5;
+const WAIT_ENDS = { lit: 'then lit', stopped: 'stopped trying', ongoing: 'ongoing' };
+
+/**
+ * The minute after midnight under a pointer `x` px from the left of a strip `width` px wide that shows `zoom`: rounded
+ * to 5 minutes where a pixel is more than 2 minutes (always with `coarse`, as on the dashboard card), otherwise to the
+ * minute, and kept inside the zoom window.
+ */
+export function pointerMinute(x, width, zoom = WHOLE_DAY, coarse = false) {
+  const perPx = (zoom.to - zoom.from) / width;
+  const step = coarse || perPx > FINE_LIMIT ? COARSE_STEP : 1;
+  const minute = Math.round((zoom.from + x * perPx) / step) * step;
+  return Math.min(zoom.to, Math.max(zoom.from, minute));
+}
+
+// The milliseconds that POINT_SLACK_PX pixels stand for on `day`'s strip, `width` px wide, showing `zoom`.
+export function pointSlack(day, width, zoom = WHOLE_DAY) {
+  const { from, to } = dayPart(day, zoom);
+  return width > 0 ? (POINT_SLACK_PX * (to - from)) / width : 0;
+}
+
+// Whole minutes between two moments as their clock times show them, at least 1.
+const shownLength = (start, end) => Math.max(1, Math.round((floorMinute(end) - floorMinute(start)) / MINUTE));
+
+// An event's clock times as the pop-up says them: '6:00 – 6:20 PM', or '6 – 9 PM' when `short`. An end on another day
+// names it ('11 PM – Mon 1 AM'), as does a start; one still open ends in 'now'.
+function eventRange(start, end, { day, hass, open, short }) {
+  const lang = hass.locale?.language || 'en';
+  const timeZone = displayZone(hass);
+  const time = (t) => {
+    const text = clockTime(new Date(t), hass);
+    return short ? shortTime(text) : text;
+  };
+  const weekday = (t) => new Date(t).toLocaleDateString(lang, { weekday: 'short', timeZone });
+  const before = start < day.start;
+  const from = before ? `${weekday(start)} ${time(start)}` : time(start);
+  if (open) return `${from} – now`;
+  if (end > day.end) return `${from} – ${weekday(end)} ${time(end)}`;
+  return before ? `${from} – ${time(end)}` : joinTimes(from, time(end));
+}
+
+/**
+ * What is under `time` on `day`'s strip (which shows `part` of it, { from, to } in ms), one row per thing, in this
+ * order: the timer or else the schedule (when the time is inside it), the wait for gas (the episode: its times, length,
+ * failed tries and how it ended), heating on gas, heating on electric. The wait, gas and electric also count within
+ * `slack` ms of the time; of several, the one the time is inside, else the nearest. Only events on the strip count, and
+ * each row gives the whole event's times. Today's future has nothing yet.
+ *
+ * @returns [{ kind: 'timer' | 'schedule' | 'wait' | 'gas' | 'electric', title, sub }]
+ */
+export function pointRows({ time, day, part, episodes = [], timeline: plan = NO_TIMELINE, now, hass, slack = 0 }) {
+  if (now >= day.start && now < day.end && time > now) return [];
+  const lang = hass.locale?.language || 'en';
+  const number = new Intl.NumberFormat(lang);
+  const shown = part || { from: day.start, to: day.end };
+  const range = (start, end, open, short = false) => eventRange(start, end, { day, hass, open, short });
+  const find = (list, span, near) => {
+    let best = null;
+    let distance = Infinity;
+    for (const item of list) {
+      const [s, e] = span(item);
+      if (s >= shown.to || e <= shown.from || time < s - near || time >= e + near) continue;
+      const d = time < s ? s - time : time >= e ? time - e : -1;
+      if (d < distance) [best, distance] = [item, d];
+    }
+    return best;
+  };
+  const same = (x) => x;
+  const rows = [];
+
+  const timer = find(plan.timer, same, 0);
+  const planned = timer || find(plan.schedule, same, 0);
+  if (planned) {
+    rows.push({
+      kind: timer ? 'timer' : 'schedule',
+      title: timer ? 'Timer' : 'Schedule',
+      sub: range(planned[0], planned[1], planned[1] >= now, true),
+    });
+  }
+
+  const episode = find(episodes, (e) => waitSpan(e, now), slack);
+  if (episode) {
+    const failed = episode.failed ?? episode.waitStarts?.length ?? 1;
+    rows.push({
+      kind: 'wait',
+      title: `Waiting for gas · ${WAIT_ENDS[episode.outcome]}`,
+      sub: [
+        range(episode.start, episode.end, episode.outcome === 'ongoing'),
+        shortDuration(shownMinutes(episode, now), lang),
+        `${number.format(failed)} failed ${failed === 1 ? 'try' : 'tries'}`,
+      ].join(' · '),
+    });
+  }
+
+  for (const [kind, title] of [
+    ['gas', 'Heating on gas'],
+    ['electric', 'Heating on electric'],
+  ]) {
+    const run = find(plan[kind], same, slack);
+    if (run) {
+      const open = run[1] >= now;
+      const length = shortDuration(shownLength(run[0], open ? now : run[1]), lang);
+      rows.push({ kind, title, sub: `${range(run[0], run[1], open)} · ${length}` });
+    }
+  }
+  return rows;
+}
+
+/**
+ * The pointer as the strips draw it: `point` from the card or the window, on `days` (their windows) showing `zoom`.
+ * `at` is the line's place on every strip (percent of the strip), `head` the day as its strip names it and the time.
+ *
+ * @returns { day, at, head, rows, flip }, or null when the day is not shown
+ */
+export function pointView({ point, days, episodes, timeline: plan = NO_TIMELINE, now, hass, zoom = WHOLE_DAY }) {
+  const day = point && days.find((d) => String(d.start) === point.day);
+  if (!day) return null;
+  const lang = hass.locale?.language || 'en';
+  const time = day.start + (point.minute / DAY_MINUTES) * (day.end - day.start);
+  return {
+    day: point.day,
+    at: percent(((point.minute - zoom.from) / (zoom.to - zoom.from)) * 100),
+    head: `${dayLabel(day, now, lang, displayZone(hass))} · ${dayTime(point.minute, hass)}`,
+    rows: pointRows({
+      time,
+      day,
+      part: dayPart(day, zoom),
+      episodes,
+      timeline: plan,
+      now,
+      hass,
+      slack: point.slack ?? 0,
+    }),
+    flip: Boolean(point.flip),
+  };
+}
+
+/**
+ * Where the pop-up's centre goes, in px from the strip's left: on the line at `x`, but at least `edge` px and half the
+ * pop-up's `popupWidth` from either end of the strip (`width` px), so it stays inside; centred on a strip too narrow.
+ */
+export function popupCentre(x, width, popupWidth, edge) {
+  const half = Math.max(edge, popupWidth / 2);
+  if (width <= 2 * half) return width / 2;
+  return Math.min(width - half, Math.max(half, x));
+}
+
+/**
+ * Whether the pop-up goes below its strip: `strip` and `box` are { top, bottom } in px, `box` the part that shows it
+ * (the scroll box, the card, the window), `height` the pop-up's. Above, unless the strip is in the history's scroll box
+ * less than 150 px below its top (`scrollBox`); and the other side when the pop-up does not fit on that one but fits
+ * there, or has more room there. So it is never cut off where it can be helped.
+ */
+export function popupBelow({ strip, box, height, scrollBox = false }) {
+  const above = strip.top - box.top - POPUP_GAP;
+  const below = box.bottom - strip.bottom - POPUP_GAP;
+  const want = scrollBox && strip.top - box.top < POPUP_FLIP_PX;
+  if ((want ? below : above) >= height) return want;
+  if ((want ? above : below) >= height) return !want;
+  return below > above;
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.4 (2026-12-14)
+
+- Load shedding card and history: point at a day strip to see what happened at that moment. A line marks the time on
+  that day, with a fainter one on the other days, and a pop-up gives the day and time, then the timer or schedule,
+  the wait for gas (its times, length, failed tries and how it ended), and heating on gas or electric, each with its
+  full times. With a mouse it follows the pointer; on a touch screen press and slide. A tap on the card still opens
+  the day's list.
+
 ## 0.8.3 (2026-12-14)
 
 - Load shedding: each day strip now shows what was planned and what happened. A tint marks the schedule and the

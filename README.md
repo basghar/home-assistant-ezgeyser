@@ -176,6 +176,10 @@ One geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
     <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card with the Load shedding badge: a strip per day for 3 days, with the schedule tinted, waiting for gas with a line per failed try, gas on the top half and electric on the bottom, and a timer late on Saturday. Today waited 50 min; Sunday, open, waited 40 min in two episodes, 5:00 to 5:20 AM and 6:00 to 6:20 PM, each 3 tries, lit; Saturday waited 3 h 10 m. Footer: 4 h 40 m without gas over 3 days"></td>
     <td width="50%" align="center"><b>Today open</b><br><img src="assets/screenshots/load-shedding-card-dark.png" width="393" alt="The same card in the dark theme with today open: an episode going since 1:40 PM, 3 tries so far, all failed, and one from 5:00 to 5:20 AM that lit after 3 tries"></td>
   </tr>
+  <tr>
+    <td width="50%" align="center"><b>Pointing at a strip</b><br><img src="assets/screenshots/load-shedding-card-point.png" width="393" alt="The same card in the dark theme, pointing at Saturday at 7:10 PM: a line and a marker on that strip, and a pop-up above it: Schedule 6 to 9 PM; Waiting for gas, stopped trying, 6:00 to 9:00 PM, 3 h, 18 failed tries; Heating on electric, 6:30 to 8:35 PM, 2 h 5 m"></td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 To add it, search for **ezGeyser load shedding** under **Edit > Add card**, pick your geyser under **Geyser** (the
@@ -186,6 +190,8 @@ it takes a whole section's width.
   half shows the time waiting for gas, with a line per failed try, and the time on gas; the bottom half the time on
   electric. Today greys out the hours still to come and marks now. Above each strip, how long the geyser waited. The
   **Load shedding** badge shows while the geyser is waiting.
+- **Point at a strip** to see what happened then: a line marks the time, and a pop-up lists the schedule or timer,
+  the wait for gas and the heating at that moment, each with its full times. On a touch screen, press and slide.
 - **Tap a day** to list its episodes, newest first: the times, how long each lasted, the tries, and how it ended:
   **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating was turned off), or
   **Ongoing**. Tap it again to close it.
@@ -205,6 +211,9 @@ it takes a whole section's width.
     <td colspan="2" align="center"><b>Zoomed to a schedule window</b><br><img src="assets/screenshots/load-shedding-history-zoom.png" width="800" alt="Load shedding history on a wide screen, dark theme, with Show set to the 6 to 9 PM schedule: the strips cover 6 to 9 PM, waited on 4 of 7 days in this window, 1 h 40 m on average; Saturday and Wednesday waited 3 h with 2 h 5 m on electric; the zoom bar marks 6 to 9 PM, and the list shows the 4 episodes in it"></td>
   </tr>
   <tr>
+    <td colspan="2" align="center"><b>Pointing at a strip</b><br><img src="assets/screenshots/load-shedding-history-point.png" width="800" alt="Load shedding history on a wide screen, dark theme, pointing at Saturday at 7:10 PM: a line on that strip, fainter lines at 7:10 PM on the other days, and a pop-up: Schedule 6 to 9 PM; Waiting for gas, stopped trying, 6:00 to 9:00 PM, 3 h, 18 failed tries; Heating on electric, 6:30 to 8:35 PM, 2 h 5 m"></td>
+  </tr>
+  <tr>
     <td width="50%" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 6:00 PM, first try failed; ended 9:00 PM, stopped trying; during the 6 to 9 PM schedule; lasted 3 h; electric took over 6:30 to 8:35 PM, 2 h 5 m; 18 tries, all failed, each with its time; it stopped when the schedule ended"></td>
     <td width="50%" align="center"><b>Zoom bar, phone</b><br><img src="assets/screenshots/load-shedding-history-zoom-light.png" width="393" alt="Load shedding history at a phone's width, zoomed by dragging the zoom bar to 5 to 7 AM: Show says Custom 5 to 7 AM, waited on 5 of 7 days in this window, 18 min on average, and the list shows the 5 morning episodes"></td>
   </tr>
@@ -214,8 +223,8 @@ it takes a whole section's width.
 
 - **Range:** **Today**, **7 days**, **30 days**, or **Custom** dates. The arrows step back and forward.
 - **Tiles:** the episodes, the tries, the time without gas and the longest episode, over the whole range.
-- **By day:** a strip per day like the card's, with each day's waiting, gas and electric time, under a summary. More
-  than 7 days scroll. Days older than the recorded history are marked **No history**.
+- **By day:** a strip per day like the card's, pop-up included, with each day's waiting, gas and electric time,
+  under a summary. More than 7 days scroll. Days older than the recorded history are marked **No history**.
 - **Zoom:** **Show** picks the whole day or one of the schedule or timer windows in the range. Or drag the zoom bar
   under the strips: its ends to resize, its middle to move; the arrow keys work too. The strips, the day figures, the
   summary and the episode list follow it.

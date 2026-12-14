@@ -11,6 +11,12 @@
 // when the range changes, refreshes every 15 minutes, adds the live states while the range includes today, and drops
 // its data when it closes. Its zoom window (the part of the day every strip shows) is set from the Show menu or on the
 // zoom bar; it lives in the window's state, so it outlasts re-renders and range changes, until the window closes.
+//
+// Pointing at a day strip, on the card or in the window (mouse hover; press and slide on touch), draws a line at that
+// time on every strip and a pop-up on the pointed one saying what was happening then (pointView). The pointer lives in
+// each one's state; a move redraws only when the day or the minute changed, and only the boxes laid over the strips,
+// never the rest. It goes when the pointer leaves the strip or the finger lifts, and when the history reloads (or, in
+// the window, the range or the zoom changes, or the window closes).
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -22,6 +28,11 @@ import {
   findEpisodes,
   historyRequest,
   overviewView,
+  pointSlack,
+  pointView,
+  pointerMinute,
+  popupBelow,
+  popupCentre,
   timeline,
   toSeries,
   withLive,
@@ -47,7 +58,7 @@ import { DETAILS_STYLE } from './shedding-details-styles.js';
 import { SHEDDING_STYLE } from './shedding-styles.js';
 import { detailsContent, detailsControls } from './templates/shedding-details.js';
 import { episodeWindow } from './templates/shedding-episode.js';
-import { sheddingCard } from './templates/shedding-overview.js';
+import { pointLayer, sheddingCard } from './templates/shedding-overview.js';
 
 export const CARD_TYPE = 'ezgeyser-load-shedding-card';
 export const REFRESH_MS = 15 * 60 * 1000;
@@ -56,6 +67,8 @@ const MINUTE_MS = 60 * 1000;
 const NARROW_PX = 360;
 // The keys that move through the Show menu's options.
 const MENU_KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+// The pop-up's centre keeps this far from a strip's ends when the stylesheet doesn't say (the card's).
+const POINT_EDGE = 113;
 
 const MESSAGES = {
   select: 'Select a geyser in the card editor.',
@@ -116,11 +129,31 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._window.addEventListener('close', () => this._onWindowClose());
     this._window.addEventListener('cancel', (e) => this._onWindowCancel(e));
     this._window.addEventListener('keydown', (e) => this._onWindowKey(e));
-    this._window.addEventListener('pointerdown', (e) => this._onDragStart(e));
-    this._window.addEventListener('pointermove', (e) => this._onDragMove(e));
+    this._window.addEventListener('pointerdown', (e) => {
+      this._onDragStart(e);
+      this._onPoint(e, this._details?.pointer);
+    });
+    this._window.addEventListener('pointermove', (e) => {
+      this._onDragMove(e);
+      this._onPoint(e, this._details?.pointer);
+    });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      this._window.addEventListener(type, (e) => this._onDragEnd(e));
+      this._window.addEventListener(type, (e) => {
+        this._onDragEnd(e);
+        this._onPointEnd(e, this._details?.pointer);
+      });
     }
+    this._window.addEventListener('pointerout', (e) => this._onPointOut(e, this._details?.pointer));
+    // The card's pointer: its strips always show the whole day, so its time rounds to 5 minutes.
+    this._cardPointer = { region: this._card, box: this._card, coarse: true, point: null, data: null };
+    this._pointBoxes = new WeakMap();
+    for (const type of ['pointerdown', 'pointermove']) {
+      this._card.addEventListener(type, (e) => this._onPoint(e, this._cardPointer));
+    }
+    for (const type of ['pointerup', 'pointercancel']) {
+      this._card.addEventListener(type, (e) => this._onPointEnd(e, this._cardPointer));
+    }
+    this._card.addEventListener('pointerout', (e) => this._onPointOut(e, this._cardPointer));
     this._episodeWindow.addEventListener('click', (e) => this._onEpisodeClick(e));
     this._episodeWindow.addEventListener('close', () => this._onEpisodeClose());
     this._details = null;
@@ -197,6 +230,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._fetchedDay = null;
     this._lastFetch = 0;
     this._open = null;
+    if (this._cardPointer) this._cardPointer.point = null;
     clearTimeout(this._refresh);
     this._closeWindow();
   }
@@ -274,12 +308,14 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
         this._series = withLive(toSeries(response, ids), ids, this._hass.states);
         this._version = (this._version || 0) + 1;
         this._failed = false;
+        this._cardPointer.point = null;
         this._update();
       },
       () => {
         if (token !== this._fetchToken) return;
         // A failed refresh keeps the history the card already has, still kept up to date by the live states.
         this._failed = !this._series;
+        this._cardPointer.point = null;
         this._update();
       },
     );
@@ -364,29 +400,30 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._signature = signature;
 
     let model = { name, shedding, message: MESSAGES[state] };
+    const pointer = this._cardPointer;
+    pointer.data = null;
     if (state === 'ready') {
       const days = dayWindows(now, zone);
       // A new day (or a new time zone) needs the history of a different window.
       if (days[0].start !== this._fetchedDay) this._fetch();
-      const view = overviewView({
-        episodes: findEpisodes(this._series, now),
-        timeline: this._timeline(this._series, now),
-        days,
-        now,
-        hass,
-      });
+      const episodes = findEpisodes(this._series, now);
+      const plan = this._timeline(this._series, now);
+      const view = overviewView({ episodes, timeline: plan, days, now, hass });
       if (!view.rows.some((row) => row.key === this._open)) this._open = null;
       model = { ...model, message: null, rows: view.rows, total: view.total, open: this._open, days: DAYS_SHOWN };
+      pointer.data = { episodes, timeline: plan, days, now, zoom: WHOLE_DAY };
     }
 
     const body = String(sheddingCard(model));
-    if (body === this._body) return;
-    this._body = body;
-    // Replacing the HTML loses focus; put it back on the same day's button.
-    const active = this.shadowRoot.activeElement;
-    const focused = active && this._card.contains?.(active) ? active.dataset?.day : null;
-    this._card.innerHTML = String(html`<div class="card">${raw(body)}</div>`);
-    if (focused) this._card.querySelector(`[data-day="${focused}"]`)?.focus({ preventScroll: true });
+    if (body !== this._body) {
+      this._body = body;
+      // Replacing the HTML loses focus; put it back on the same day's button.
+      const active = this.shadowRoot.activeElement;
+      const focused = active && this._card.contains?.(active) ? active.dataset?.day : null;
+      this._card.innerHTML = String(html`<div class="card">${raw(body)}</div>`);
+      if (focused) this._card.querySelector(`[data-day="${focused}"]`)?.focus({ preventScroll: true });
+    }
+    this._paintPointer(pointer);
   }
 
   // Actions
@@ -419,6 +456,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       episode: null,
       zoom: { ...WHOLE_DAY },
       menuOpen: false,
+      pointer: { region: this._content, box: this._window, coarse: false, point: null, data: null },
     };
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
     this._windowSignature = null;
@@ -435,6 +473,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     details.draft = null;
     if (!same) {
       Object.assign(details, { range, series: null, failed: false, showAll: false });
+      details.pointer.point = null;
       details.version++;
       this._fetchWindow();
     }
@@ -470,6 +509,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
         details.series = series;
         details.since = historyStart(series, Date.parse(message.start_time));
         details.failed = false;
+        details.pointer.point = null;
         details.version++;
         this._renderWindow();
       },
@@ -477,6 +517,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
         if (token !== this._detailsToken || this._details !== details) return;
         // A failed refresh keeps the history the window already has.
         details.failed = !details.series;
+        details.pointer.point = null;
         details.version++;
         this._renderWindow();
       },
@@ -496,6 +537,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       const { preset } = details.range;
       const range = preset === 'custom' ? details.range : presetRange(preset, now, zone);
       Object.assign(details, { range, series: null, failed: false });
+      details.pointer.point = null;
       details.version++;
       this._fetchWindow();
     }
@@ -535,6 +577,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       '_contentHtml',
       detailsContent({ state, view, showAll: details.showAll, menuOpen: details.menuOpen }),
     );
+    details.pointer.data = details.series
+      ? { episodes, timeline: plan, days: details.windows, now, zoom: details.zoom }
+      : null;
+    this._paintPointer(details.pointer);
 
     if (details.episode === null) return;
     const episode = episodes.find((e) => String(e.start) === details.episode);
@@ -719,6 +765,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   _pickWindow(zoom) {
     this._details.zoom = Number.isFinite(zoom.from) && Number.isFinite(zoom.to) ? zoom : { ...WHOLE_DAY };
+    this._details.pointer.point = null;
     this._closeMenu();
   }
 
@@ -729,6 +776,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const details = this._details;
     if (!details || sameZoom(zoom, details.zoom)) return;
     details.zoom = { from: zoom.from, to: zoom.to };
+    details.pointer.point = null;
     this._renderWindow();
   }
 
@@ -766,6 +814,79 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     if (!this._drag || e.pointerId !== this._drag.pointer) return;
     if (this._window.hasPointerCapture?.(e.pointerId)) this._window.releasePointerCapture(e.pointerId);
     this._drag = null;
+  }
+
+  // Pointing at a strip
+
+  // A pointer over a strip points at its day and the time under it (pointerMinute), with 3 px of slack in ms; anywhere
+  // else in the card or the window it points at nothing (the zoom bar included). Only a new day or minute redraws.
+  _onPoint(e, pointer) {
+    if (!pointer?.data) return;
+    const strip = e.target?.closest?.('[data-strip]');
+    if (!strip) return this._pointAt(pointer, null);
+    const box = strip.getBoundingClientRect?.();
+    if (!(box?.width > 0)) return;
+    const { zoom, days } = pointer.data;
+    const key = strip.dataset.strip;
+    const minute = pointerMinute(e.clientX - box.left, box.width, zoom, pointer.coarse);
+    const current = pointer.point;
+    if (current?.day === key && current.minute === minute) return;
+    const day = days.find((d) => String(d.start) === key);
+    const slack = day ? pointSlack(day, box.width, zoom) : 0;
+    this._pointAt(pointer, { day: key, minute, flip: current?.flip ?? false, slack });
+  }
+
+  // A finger lifting (or a cancelled pointer, as when a swipe scrolls) takes the pointer away; a mouse keeps it.
+  _onPointEnd(e, pointer) {
+    if (pointer && (e.type === 'pointercancel' || e.pointerType === 'touch')) this._pointAt(pointer, null);
+  }
+
+  // A mouse leaving the strip takes it away; a finger keeps it until it lifts.
+  _onPointOut(e, pointer) {
+    if (!pointer || e.pointerType === 'touch') return;
+    const strip = e.target?.closest?.('[data-strip]');
+    if (strip && e.relatedTarget?.closest?.('[data-strip]') !== strip) this._pointAt(pointer, null);
+  }
+
+  _pointAt(pointer, point) {
+    if (!point && !pointer.point) return;
+    pointer.point = point;
+    this._paintPointer(pointer);
+  }
+
+  // Draws the pointer in the boxes over the strips (each written only when it changed): the line on every strip, the
+  // marker and the pop-up on the pointed one. Then, with the layout, the pop-up goes where it is never cut off: above or
+  // below the strip (popupBelow, inside the scroll box, the card or the window) and along it (popupCentre).
+  _paintPointer(pointer) {
+    if (!pointer) return;
+    const view =
+      pointer.point && pointer.data ? pointView({ point: pointer.point, ...pointer.data, hass: this._hass }) : null;
+    if (!view) pointer.point = null;
+    const write = (slot, text) => {
+      if (this._pointBoxes.get(slot) === text) return;
+      this._pointBoxes.set(slot, text);
+      slot.innerHTML = text;
+    };
+    let hot = null;
+    for (const slot of pointer.region.querySelectorAll?.('[data-point]') || []) {
+      const pointed = Boolean(view) && slot.dataset.point === view.day;
+      if (pointed) hot = slot;
+      write(slot, view ? String(pointLayer(view, pointed)) : '');
+    }
+    const strip = hot?.getBoundingClientRect?.();
+    if (!(strip?.width > 0) || !hot.querySelector('.point-popup')) return;
+    const scroller = hot.closest('.scrolling .day-list');
+    const box = (scroller || pointer.box).getBoundingClientRect();
+    const height = hot.querySelector('.point-popup').offsetHeight;
+    const below = popupBelow({ strip, box, height, scrollBox: Boolean(scroller) });
+    if (below !== view.flip) {
+      pointer.point.flip = below;
+      write(hot, String(pointLayer({ ...view, flip: below }, true)));
+    }
+    const popup = hot.querySelector('.point-popup');
+    const edge = parseFloat(globalThis.getComputedStyle?.(hot).getPropertyValue('--point-edge')) || POINT_EDGE;
+    const x = (parseFloat(view.at) / 100) * strip.width;
+    popup.style.left = `${popupCentre(x, strip.width, popup.offsetWidth, edge)}px`;
   }
 
   // The episode window

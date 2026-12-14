@@ -268,6 +268,14 @@ const SHED_NARROW = ['lsG','lsB','lsH','lsE'].flatMap(id => SHED_WIDTHS.map(() =
 // Either side of the widths where the footer takes a second and a third line; one row per card.
 const FOOTER_WIDTHS = [156,170,171,200,254,255,296];
 const FOOTER_CARDS = ['kitchen','studio','porch','garage'];
+// The pointer scenes' points (see SCENES): what is under the pointer on the design's days, from boardDay.
+const EVENING = {day:2, minute:1150, rows:['schedule','wait','electric']};
+const POINT_CARD = [{day:1, minute:600, rows:[]}, {day:1, minute:5, rows:[]}, {day:2, minute:1435, rows:[]},
+  {day:0, minute:840, rows:['schedule','wait'], below:true, text:/12 PM – now.*1:40 PM – now · 30 min · 3 failed tries/},
+  {...EVENING, touch:true}];
+const POINT_HISTORY = [{day:3, minute:5, rows:[]}, {day:4, minute:1438, rows:[]},
+  {day:0, minute:840, rows:['schedule','wait'], below:true}, {...EVENING, touch:true},
+  {...EVENING, text:/6 – 9 PM.*6:00 – 9:00 PM · 3 h · 18 failed tries.*6:30 – 8:35 PM · 2 h 5 m/}];
 // The README scenes (`readme`) are captured on a transparent page. Each card state is one 360 px card, so they all come
 // out the same size, and so does each details window.
 const SCENES = {
@@ -344,6 +352,31 @@ const SCENES = {
   'shedding-history-zoom-check-dark': {dark:true, columns:[1200,300,300,300,300,440,300], cards:Array(7).fill('shedMaster'),
     shedding:true, history:['week','week','week','week','month','week','week'], zoom:[{pick:[1080, 1260], menu:true},
     {menu:true}, {set:[0, 60]}, {set:[1380, 1440]}, {pick:[1080, 1260]}, {set:[180, 300]}, {set:[180, 300]}]},
+  // Pointing at a strip (the Point and PointCard boards): `point` is each card's pointer, driven by real pointer events
+  // on a strip, as { day: the strip, 0 for today; minute: after midnight; touch: a finger pressing, not a mouse }, with
+  // what it must show: `rows` the pop-up's keys in order, `text` words the pop-up must hold, `below` the pop-up under
+  // the strip. The history page and the card on the evening two days ago that never got gas, at 7:10 PM: inside the
+  // 6 – 9 PM schedule, the wait and the electric backup, in dark as the boards.
+  'load-shedding-history-point': {dark:true, readme:true, columns:[1200], cards:['shedMaster'], shedding:true,
+    history:['week'], point:[{day:2, minute:1150, rows:['schedule','wait','electric'],
+      text:/6 – 9 PM.*6:00 – 9:00 PM · 3 h · 18 failed tries.*6:30 – 8:35 PM · 2 h 5 m/}]},
+  'load-shedding-card-point': {dark:true, readme:true, columns:[345], cards:['shedMaster'], shedding:true,
+    point:[{day:2, minute:1150, rows:['schedule','wait','electric']}]},
+  // The card pointing at empty time (the PointCard board's second card), at either end of the day (the pop-up kept
+  // inside), at today's ongoing wait on the top strip (the pop-up below it, with nothing above), and pressed by a finger
+  // at 300 px. The history at 440 and 1200 px at either end of the day, 30 days scrolling with today, the top row of the
+  // scroll box (the pop-up below), pressed by a finger at 300 px, and zoomed to 7 – 8 PM wide, where every row still
+  // gives the event's whole times. Not in the README.
+  'shedding-card-point-check': {dark:false, columns:[345,345,345,345,300], cards:Array(5).fill('shedMaster'), shedding:true,
+    point:POINT_CARD},
+  'shedding-card-point-check-dark': {dark:true, columns:[345,345,345,345,300], cards:Array(5).fill('shedMaster'),
+    shedding:true, point:POINT_CARD},
+  'shedding-history-point-check': {dark:false, columns:[440,1200,440,300,1200], cards:Array(5).fill('shedMaster'),
+    shedding:true, history:['week','week','month','week','week'], zoom:[null, null, null, null, {set:[1140, 1200]}],
+    point:POINT_HISTORY},
+  'shedding-history-point-check-dark': {dark:true, columns:[440,1200,440,300,1200], cards:Array(5).fill('shedMaster'),
+    shedding:true, history:['week','week','month','week','week'], zoom:[null, null, null, null, {set:[1140, 1200]}],
+    point:POINT_HISTORY},
   // Both timer ends on cards and in the details window; not in the README.
   'timer-check': {dark:false, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
   'timer-check-dark': {dark:true, columns:[380,380], cards:['timer','nursery'], sheets:'timer'},
@@ -477,7 +510,7 @@ function checkShedding(cards, open) {
     const rows = root.querySelectorAll('.day'), lists = [...root.querySelectorAll('.episodes:not([hidden])')];
     if (typeof GEYSERS[id].history === 'object') {
       if (rows.length !== 3) problems.push(`${at}: ${rows.length} day rows`);
-      const wrong = open[i] == null ? lists.length : lists[0]?.parentElement !== rows[open[i]];
+      const wrong = open?.[i] == null ? lists.length : lists[0]?.parentElement !== rows[open[i]];
       if (wrong) problems.push(`${at}: wrong day open`);
       const axis = root.querySelector('.axis');
       problems.push(...labels(axis, at, 'hour'), ...legend(root, at));
@@ -572,6 +605,69 @@ function checkHistory(cards, scene) {
   return [...new Set(problems)];
 }
 
+// What a pointed strip must show (the scene's `point`), on the card or in the history window (`container`, showing
+// `zoom`): one pop-up, on the pointed day and outside any button, saying that day and time and the rows the scene
+// expects, in full, inside the card or the window (and the scroll box), above the strip or below it as the scene says
+// and clear of its marker; the marker centred on the time against the strip's edge; and a line on every strip at the
+// time, the strip's height, 2 px on the pointed one.
+const pointX = (rect, minutes, zoom) => rect.left + (minutes - zoom[0]) / (zoom[1] - zoom[0]) * rect.width;
+const clockOf = minutes => new Date(2026, 0, 1, Math.floor(minutes / 60), minutes % 60)
+  .toLocaleTimeString('en', {hour:'numeric', minute:'2-digit'});
+const words = text => text.replace(/\s+/g, ' ').trim();
+function checkPoint(container, frame, point, zoom, at) {
+  const problems = [], strips = [...container.querySelectorAll('.strip')], strip = strips[point.day];
+  const s = strip.getBoundingClientRect(), x = pointX(s, point.minute, zoom);
+  const popups = container.querySelectorAll('.point-popup');
+  if (popups.length !== 1) return [`${at}: ${popups.length} pop-ups`];
+  const popup = popups[0], p = popup.getBoundingClientRect(), slot = popup.closest('.point');
+  if (slot.dataset.point !== strip.dataset.strip) problems.push(`${at}: the pop-up is on another day`);
+  if (popup.closest('button')) problems.push(`${at}: the pop-up is inside a button`);
+  const label = (strip.closest('.day') || strip.closest('.day-row')).querySelector('.day-label, .day-name').textContent;
+  const head = words(popup.querySelector('.point-head').textContent);
+  if (head !== words(`${label} · ${clockOf(point.minute)}`)) problems.push(`${at}: the pop-up says ${head}`);
+  const keys = [...popup.querySelectorAll('.point-key')].map(k => k.classList[1]).join();
+  if (keys !== point.rows.join()) problems.push(`${at}: the pop-up shows ${keys || 'nothing'}`);
+  if (point.text && !point.text.test(words(popup.textContent))) problems.push(`${at}: the pop-up says ${words(popup.textContent)}`);
+  problems.push(...clipped(popup, ['.point-head', '.point-title', '.point-sub'], at));
+  // Inside the card or the window, and the scroll box (its inside, without the scrollbar).
+  const scroller = strip.closest('.scrolling .day-list');
+  for (const [box, what] of [[frame.getBoundingClientRect(), frame.matches('ha-card') ? 'card' : 'window'],
+    ...(scroller ? [[{left:scroller.getBoundingClientRect().left, right:scroller.getBoundingClientRect().left
+      + scroller.clientWidth, top:scroller.getBoundingClientRect().top, bottom:scroller.getBoundingClientRect().top
+      + scroller.clientHeight}, 'scroll box']] : [])]) {
+    if (p.left < box.left - .5 || p.right > box.right + .5 || p.top < box.top - .5 || p.bottom > box.bottom + .5) {
+      problems.push(`${at}: the pop-up leaves the ${what}`);
+    }
+  }
+  const below = p.top >= s.bottom - .5;
+  if (below !== Boolean(point.below)) problems.push(`${at}: the pop-up is ${below ? 'below' : 'above'} the strip`);
+  const m = slot.querySelector('.point-mark').getBoundingClientRect();
+  if (Math.abs(m.left + m.width / 2 - x) > 1) problems.push(`${at}: the marker is off the time`);
+  if (below ? Math.abs(m.top - s.bottom) > .5 || p.top < m.bottom - .5 : Math.abs(m.bottom - s.top) > .5 || p.bottom > m.top + .5) {
+    problems.push(`${at}: the marker is off the strip or under the pop-up`);
+  }
+  if (below ? p.top < s.bottom : p.bottom > s.top) problems.push(`${at}: the pop-up covers the strip`);
+  strips.forEach((other, k) => {
+    const lines = (other.closest('.day-head') || other.closest('.day-row')).querySelectorAll('.point-line');
+    const r = other.getBoundingClientRect(), l = lines[0]?.getBoundingClientRect();
+    if (lines.length !== 1) problems.push(`${at}: ${lines.length} lines on strip ${k}`);
+    else if (Math.abs(l.left + l.width / 2 - pointX(r, point.minute, zoom)) > 1 || Math.abs(l.top - r.top) > .5
+      || Math.abs(l.bottom - r.bottom) > .5 || Math.round(l.width) !== (k === point.day ? 2 : 1)) {
+      problems.push(`${at}: the line on strip ${k} is not at the time`);
+    }
+  });
+  return problems;
+}
+function checkPoints(cards, scene) {
+  return cards.flatMap(([id, card], i) => {
+    const root = card.shadowRoot, inWindow = Boolean(scene.history);
+    const zoom = scene.zoom?.[i], range = zoom?.pick ?? zoom?.drag ?? zoom?.set ?? [0, 1440];
+    const frame = inWindow ? root.querySelector('.sheet') : root.querySelector('ha-card');
+    const at = `${id} pointing at ${Math.round(frame.getBoundingClientRect().width)}px`;
+    return checkPoint(frame, frame, scene.point[i], range, at);
+  });
+}
+
 // What every scene must hold: no footer item outside the footer or over another, Unknown and the state word in full or
 // not at all, the footer's lines centred between the divider and the card's edge, cards of the same width at the same
 // height, and keeping or dropping the status word alike (it counts as the widest the chip can say), where the scene
@@ -637,6 +733,18 @@ async function dragZoom(root, [from, to]) {
   fire('pointerdown', from);
   for (let m = from; m <= to; m += 15) fire('pointermove', m);
   fire('pointerup', to);
+  await settle();
+}
+// Points at the scene's strip as a mouse moving over it, or a finger pressing on it, would: real pointer events at the
+// time's place, which the card's own listeners take.
+async function pointAt(card, point, zoom, inWindow) {
+  const root = card.shadowRoot;
+  const strip = (inWindow ? root.querySelector('.sheet') : root.querySelector('ha-card')).querySelectorAll('.strip')[point.day];
+  const box = strip.getBoundingClientRect();
+  const fire = type => strip.dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true, cancelable:true,
+    pointerId:point.touch ? 3 : 1, pointerType:point.touch ? 'touch' : 'mouse', isPrimary:true,
+    clientX:pointX(box, point.minute, zoom), clientY:box.top + box.height / 2}));
+  for (const type of point.touch ? ['pointerover', 'pointerdown'] : ['pointerover', 'pointermove']) fire(type);
   await settle();
 }
 // The scene's zoom window: an option picked from the Show menu, a drag on the zoom bar, or set outright (the ends of
@@ -754,8 +862,13 @@ async function main() {
   // A tap on the day to open.
   scene.open?.forEach((day, i) => day !== null && cards[i][1].shadowRoot.querySelectorAll('.day-button')[day]?.click());
   if (scene.history) await showHistory(cards, scene, stage);
-  const problems = scene.history ? checkHistory(cards, scene)
-    : scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word);
+  for (const [i, [, card]] of (scene.point ? cards : []).entries()) {
+    const zoom = scene.zoom?.[i];
+    await pointAt(card, scene.point[i], zoom?.pick ?? zoom?.drag ?? zoom?.set ?? [0, 1440], Boolean(scene.history));
+  }
+  const problems = [...(scene.history ? checkHistory(cards, scene)
+    : scene.shedding ? checkShedding(cards, scene.open) : checkLayout(cards, scene.word)),
+    ...(scene.point ? checkPoints(cards, scene) : [])];
   document.title = problems.length ? `FAIL ${problems.join('; ')}` : `${stage.offsetWidth}x${stage.offsetHeight}`;
 }
 main();

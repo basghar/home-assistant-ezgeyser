@@ -574,6 +574,7 @@ dialog.history::backdrop {
   outline-offset: -2px;
 }
 .day-row {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -638,6 +639,14 @@ dialog.history::backdrop {
   --elec-top: 15px;
   --tick-width: 2px;
   height: 30px;
+}
+.history .point {
+  --point-edge: 132px;
+  height: 30px;
+}
+.history .point-popup {
+  max-width: 320px;
+  background: var(--dialog);
 }
 .no-history {
   flex: none;
@@ -919,8 +928,8 @@ dialog.history::backdrop {
 }
 
 /* Narrow: the presets and the Show control the full width with the range arrows below, the totals 2 by 2, smaller
-   type, fewer axis labels, 1 px try marks, no zoom hint, and one column of episodes with the time on its own line,
-   the first 5 before Show all */
+   type, fewer axis labels, 1 px try marks, the card's size of pop-up, no zoom hint, and one column of episodes with the
+   time on its own line, the first 5 before Show all */
 @container history (max-width: 359px) {
   .history .title {
     font-size: 16px;
@@ -957,6 +966,12 @@ dialog.history::backdrop {
   }
   .history .strip {
     --tick-width: 1px;
+  }
+  .history .point {
+    --point-edge: 112px;
+  }
+  .history .point-popup {
+    max-width: 224px;
   }
   .episode-grid {
     grid-template-columns: minmax(0, 1fr);

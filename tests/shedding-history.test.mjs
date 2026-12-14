@@ -25,6 +25,12 @@ import {
   findEpisodes,
   historyRequest,
   overviewView,
+  pointRows,
+  pointSlack,
+  pointView,
+  pointerMinute,
+  popupBelow,
+  popupCentre,
   toSeries,
   withLive,
 } from '../custom_components/ezgeyser/www/card/shedding-history.js';
@@ -601,6 +607,7 @@ const PLAN = {
   timer: [[at(7, 13, 30), at(7, 15, 0)]],
 };
 
+const NO_PLAN = { gas: [], electric: [], schedule: [], timer: [] };
 const view = (episodes, hass = HASS, plan = PLAN) =>
   overviewView({ episodes, timeline: plan, days: DAYS, now: NOW, hass });
 
@@ -917,4 +924,201 @@ test('the shared helpers are exported for the details', () => {
   assert.equal(minutesIn([into, lit], DAYS[2].start, DAYS[0].end), 30);
   // The overview's rows are the whole-day strip rows.
   assert.deepEqual(rows(WHOLE_DAY), view(design).rows);
+});
+
+// Pointing at a strip.
+
+test('the pointed time: to 5 minutes where a pixel is over 2 minutes (always on the card), else to the minute', () => {
+  // The card's whole day on about 310 px: 4.6 minutes a pixel.
+  assert.equal(pointerMinute(155.3, 310), 720);
+  assert.equal(pointerMinute(156, 310), 725);
+  // 1.44 minutes a pixel: to the minute, unless the card asks for 5.
+  assert.equal(pointerMinute(500.5, 1000), 721);
+  assert.equal(pointerMinute(500.5, 1000, WHOLE_DAY, true), 720);
+  // Exactly 2 minutes a pixel still counts as fine.
+  assert.equal(pointerMinute(100.6, 720), 201);
+  // In a zoom window, from its start; kept inside it.
+  assert.equal(pointerMinute(200, 400, { from: 1080, to: 1260 }), 1170);
+  assert.equal(pointerMinute(-12, 400, { from: 1080, to: 1260 }), 1080);
+  assert.equal(pointerMinute(415, 400, { from: 1080, to: 1260 }), 1260);
+  assert.equal(pointerMinute(-3, 310), 0);
+  assert.equal(pointerMinute(320, 310), 1440);
+});
+
+test('3 px of slack in milliseconds, at the strip width and the zoom', () => {
+  assert.equal(pointSlack(DAYS[1], 1440), 3 * 60000);
+  assert.equal(pointSlack(DAYS[1], 288), 15 * 60000);
+  assert.equal(pointSlack(DAYS[1], 1200, { from: 1140, to: 1200 }), 9000);
+  assert.equal(pointSlack(DAYS[1], 0), 0);
+});
+
+// What is under a time: `day` 0 today, 1 Monday, 2 Sunday, `h:m` on that day.
+const under = (day, h, m, extra = {}) =>
+  pointRows({
+    time: DAYS[day].start + (h * 60 + m) * 60000,
+    day: DAYS[day],
+    episodes: design,
+    timeline: PLAN,
+    now: NOW,
+    hass: HASS,
+    ...extra,
+  }).map((r) => [r.kind, r.title, plain(r.sub)]);
+
+test('under the pointer: the timer or else the schedule, the wait, gas and electric, in that order', () => {
+  // Monday 2:30 PM: inside the 1:30 – 3 PM timer and the lit wait; gas starts 20 minutes later.
+  assert.deepEqual(under(1, 14, 30), [
+    ['timer', 'Timer', '1:30 – 3 PM'],
+    ['wait', 'Waiting for gas · then lit', '2:20 – 2:50 PM · 30 min · 3 failed tries'],
+  ]);
+  // A timer wins over a schedule; the schedule shows where no timer runs, inside it only.
+  assert.deepEqual(
+    under(1, 13, 45).map((r) => r[0]),
+    ['timer'],
+  );
+  assert.deepEqual(under(1, 13, 15), [['schedule', 'Schedule', '1 – 2 PM']]);
+  assert.deepEqual(under(1, 15, 1, { slack: 5 * 60000 }), [['gas', 'Heating on gas', '2:50 – 3:30 PM · 40 min']]);
+  // The stopped wait with the electric backup in it.
+  assert.deepEqual(under(1, 22, 40), [
+    ['wait', 'Waiting for gas · stopped trying', '10:05 – 11:12 PM · 1 h 7 m · 7 failed tries'],
+    ['electric', 'Heating on electric', '10:35 – 11:12 PM · 37 min'],
+  ]);
+  // Today's ongoing wait, and one failed try said once.
+  assert.deepEqual(under(0, 10, 0), [['wait', 'Waiting for gas · ongoing', '9:41 AM – now · 32 min · 3 failed tries']]);
+  assert.deepEqual(under(0, 6, 50), [
+    ['schedule', 'Schedule', '6 – 8 AM'],
+    ['wait', 'Waiting for gas · then lit', '6:48 – 6:58 AM · 10 min · 1 failed try'],
+  ]);
+  // Nothing under it.
+  assert.deepEqual(under(2, 12, 0), []);
+  assert.deepEqual(under(1, 10, 0), []);
+});
+
+test('the slack: the wait, gas and electric within it count, the nearest first; the schedule and timer do not', () => {
+  // 2 minutes before Monday's lit wait: only with slack.
+  assert.deepEqual(
+    under(1, 14, 18).map((r) => r[0]),
+    ['timer'],
+  );
+  assert.deepEqual(
+    under(1, 14, 18, { slack: 3 * 60000 }).map((r) => r[0]),
+    ['timer', 'wait'],
+  );
+  // Just after the 2 – 3 PM timer and the 1 – 2 PM schedule: never, whatever the slack.
+  assert.deepEqual(
+    under(1, 15, 0, { slack: 3 * 60000 }).map((r) => r[0]),
+    ['gas'],
+  );
+  assert.deepEqual(
+    under(1, 14, 2, { slack: 3 * 60000 }).map((r) => r[0]),
+    ['timer'],
+  );
+  // Where a wait ends and the gas lights, both; of two runs within the slack, the one the time is inside.
+  assert.deepEqual(
+    under(0, 6, 58, { slack: 3 * 60000 }).map((r) => r[0]),
+    ['schedule', 'wait', 'gas'],
+  );
+  const plan = {
+    ...PLAN,
+    gas: [
+      [at(7, 9, 0), at(7, 9, 10)],
+      [at(7, 9, 12), at(7, 9, 20)],
+      [at(7, 9, 30), at(7, 9, 40)],
+    ],
+  };
+  assert.deepEqual(under(1, 9, 24, { timeline: plan, slack: 6 * 60000 }), [
+    ['gas', 'Heating on gas', '9:12 – 9:20 AM · 8 min'],
+  ]);
+  assert.deepEqual(under(1, 9, 27, { timeline: plan, slack: 6 * 60000 }), [
+    ['gas', 'Heating on gas', '9:30 – 9:40 AM · 10 min'],
+  ]);
+  // Only what shows on the strip: not yesterday's late gas from just after midnight, nor gas outside the zoom.
+  const late = { ...PLAN, gas: [[at(6, 23, 50), at(6, 23, 58)]] };
+  assert.deepEqual(under(1, 0, 0, { timeline: late, slack: 15 * 60000 }), []);
+  assert.deepEqual(
+    under(2, 23, 59, { timeline: late, slack: 15 * 60000 }).map((r) => r[0]),
+    ['gas'],
+  );
+  // Zoomed to 6 – 8 AM, Monday's afternoon gas is off the strip, however wide the slack.
+  const zoomed = { from: at(7, 6, 0), to: at(7, 8, 0) };
+  assert.deepEqual(under(1, 8, 0, { slack: 7 * 3600000, part: zoomed, episodes: [] }), []);
+  assert.deepEqual(
+    under(1, 8, 0, { slack: 7 * 3600000, episodes: [] }).map((r) => r[0]),
+    ['gas'],
+  );
+});
+
+test('under the pointer across midnight, still open at now, and in the future', () => {
+  const night = { start: at(6, 23, 50), end: at(7, 0, 30), waits: 4, failed: 4, tries: 4, outcome: 'stopped' };
+  const plan = { ...NO_PLAN, schedule: [[at(6, 23, 0), at(7, 1, 0)]], gas: [[at(8, 9, 0), NOW]] };
+  assert.deepEqual(under(1, 0, 10, { episodes: [night], timeline: plan }), [
+    ['schedule', 'Schedule', 'Sun 11 PM – 1 AM'],
+    ['wait', 'Waiting for gas · stopped trying', 'Sun 11:50 PM – 12:30 AM · 40 min · 4 failed tries'],
+  ]);
+  assert.deepEqual(under(2, 23, 55, { episodes: [night], timeline: plan }), [
+    ['schedule', 'Schedule', '11 PM – Mon 1 AM'],
+    ['wait', 'Waiting for gas · stopped trying', '11:50 PM – Mon 12:30 AM · 40 min · 4 failed tries'],
+  ]);
+  // Gas still on at now ends in 'now'; past now today nothing is recorded yet, whatever the slack.
+  assert.deepEqual(under(0, 10, 0, { episodes: [], timeline: plan }), [
+    ['gas', 'Heating on gas', '9:00 AM – now · 1 h 13 m'],
+  ]);
+  assert.deepEqual(under(0, 10, 14, { episodes: [], timeline: plan, slack: 10 * 60000 }), []);
+  // A 24-hour clock.
+  const h24 = { ...HASS, locale: { ...HASS.locale, time_format: '24' } };
+  assert.deepEqual(under(1, 14, 30, { hass: h24 }), [
+    ['timer', 'Timer', '13:30 – 15:00'],
+    ['wait', 'Waiting for gas · then lit', '14:20 – 14:50 · 30 min · 3 failed tries'],
+  ]);
+});
+
+test('the pointer view: the day as its strip names it, the time, the line on the strip, the rows whole', () => {
+  const base = { days: DAYS, episodes: design, timeline: PLAN, now: NOW, hass: HASS };
+  const view = pointView({ ...base, point: { day: String(DAYS[1].start), minute: 870, flip: true, slack: 0 } });
+  assert.deepEqual(
+    { ...view, head: plain(view.head), rows: view.rows.map((r) => r.kind) },
+    { day: String(DAYS[1].start), at: '60.42%', head: 'Mon 7 · 2:30 PM', rows: ['timer', 'wait'], flip: true },
+  );
+  // Zoomed to 2:25 – 2:35 PM: the line in the middle; the rows still give the whole timer and wait.
+  const zoomed = pointView({
+    ...base,
+    zoom: { from: 865, to: 875 },
+    point: { day: String(DAYS[1].start), minute: 870 },
+  });
+  assert.equal(zoomed.at, '50.00%');
+  assert.deepEqual(
+    zoomed.rows.map((r) => plain(r.sub)),
+    ['1:30 – 3 PM', '2:20 – 2:50 PM · 30 min · 3 failed tries'],
+  );
+  assert.equal(zoomed.flip, false);
+  const today = pointView({ ...base, point: { day: String(DAYS[0].start), minute: 0 } });
+  assert.deepEqual([plain(today.head), today.at, today.rows], ['Today · 12:00 AM', '0.00%', []]);
+  assert.equal(pointView({ ...base, point: { day: '0', minute: 0 } }), null);
+  assert.equal(pointView({ ...base, point: null }), null);
+});
+
+test('the pop-up: centred on the line, kept inside the strip, above unless it fits only below', () => {
+  // The design's clamp: the centre at least `edge` px from the ends, or half the pop-up when that is wider.
+  assert.equal(popupCentre(300, 1000, 200, 132), 300);
+  assert.equal(popupCentre(20, 1000, 200, 132), 132);
+  assert.equal(popupCentre(990, 1000, 200, 132), 868);
+  assert.equal(popupCentre(20, 1000, 300, 132), 150);
+  assert.equal(popupCentre(980, 1000, 300, 132), 850);
+  // A strip narrower than that: centred on it.
+  assert.equal(popupCentre(10, 220, 224, 113), 110);
+  const box = { top: 0, bottom: 600 };
+  // Room above: above.
+  assert.equal(popupBelow({ strip: { top: 300, bottom: 330 }, box, height: 150 }), false);
+  // Too little room above (the card's top strip): below.
+  assert.equal(popupBelow({ strip: { top: 86, bottom: 118 }, box, height: 110 }), true);
+  // The scroll box: below when the strip is less than 150 px from its top, though it would fit above.
+  assert.equal(popupBelow({ strip: { top: 140, bottom: 170 }, box, height: 60, scrollBox: true }), true);
+  assert.equal(popupBelow({ strip: { top: 200, bottom: 230 }, box, height: 150, scrollBox: true }), false);
+  // ...and above after all when only that fits.
+  assert.equal(
+    popupBelow({ strip: { top: 140, bottom: 170 }, box: { top: 0, bottom: 200 }, height: 100, scrollBox: true }),
+    false,
+  );
+  // Neither fits: the side with more room.
+  assert.equal(popupBelow({ strip: { top: 60, bottom: 90 }, box: { top: 0, bottom: 200 }, height: 150 }), true);
+  assert.equal(popupBelow({ strip: { top: 120, bottom: 150 }, box: { top: 0, bottom: 200 }, height: 150 }), false);
 });

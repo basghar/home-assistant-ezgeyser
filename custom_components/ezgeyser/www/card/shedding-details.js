@@ -13,6 +13,7 @@ import {
   dayPart,
   dayRows,
   dayStart,
+  dayTime,
   episodesIn,
   historyRequest,
   joinTimes,
@@ -21,6 +22,7 @@ import {
   overlap,
   percent,
   shortDuration,
+  shortTime as short,
   shownMinutes,
   spokenDuration,
   summary,
@@ -204,14 +206,6 @@ export function zoomKey(zoom, key, shift = false) {
 
 // Times of day
 
-// A time `minutes` after midnight as the user's clock shows it; both ends of the day are 12 AM.
-function dayTime(minutes, hass) {
-  const utc = { locale: { ...hass.locale, time_zone: 'server' }, config: { time_zone: 'UTC' } };
-  return clockTime(new Date(minutes * MINUTE), utc);
-}
-
-// A 12-hour time on the hour without its minutes: '5 AM'. A 24-hour time stays as it is.
-const short = (time) => time.replace(/^(\d{1,2}):00(?=\D)/, '$1');
 // Whether the clock adds a word (AM/PM) after the time.
 const hasPeriod = (time) => /\d\D+$/.test(time);
 

@@ -7,7 +7,7 @@
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 import { EPISODES_SHOWN, EPISODES_SHOWN_NARROW } from '../shedding-details.js';
-import { CHEVRON_RIGHT, WAITING_SWATCH, outcomeLabel, strip, svg } from './shedding-overview.js';
+import { CHEVRON_RIGHT, WAITING_SWATCH, outcomeLabel, pointSlot, strip, svg } from './shedding-overview.js';
 
 const CHEVRON_LEFT = 'M15 6l-6 6l6 6';
 const CHEVRON_DOWN = 'M6 9l6 6l6-6';
@@ -174,7 +174,8 @@ const LEGEND = html`
     <span class="key">${WAITING_SWATCH}<span>Waiting for gas<span class="legend-more"> · a mark per failed try</span></span></span>
   </div>`;
 
-// One day: its name and its figures for the zoom window on a line above the strip, all one image to screen readers.
+// One day: its name and its figures for the zoom window on a line above the strip, all one image to screen readers, and
+// the pointer's box over the strip.
 const dayRow = (row, grid) => html`
   <div class="day-row" role="img" aria-label="${row.spoken}">
     <div class="day-line">
@@ -188,6 +189,7 @@ const dayRow = (row, grid) => html`
       </span>
     </div>
     ${strip(row, grid)}
+    ${pointSlot(row)}
   </div>`;
 
 // The labels the narrow layout leaves out carry `minor`.

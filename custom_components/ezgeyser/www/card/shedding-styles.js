@@ -186,6 +186,8 @@ ha-card {
   height: 32px;
   overflow: hidden;
   background: var(--track);
+  cursor: crosshair;
+  touch-action: pan-y;
 }
 .strip > span {
   position: absolute;
@@ -234,6 +236,132 @@ ha-card {
 /* On the card a whole day is about 310 px, so a short bar keeps 3 px to stay visible. */
 .card .strip > .wait, .card .strip > .gas, .card .strip > .electric {
   min-width: 3px;
+}
+
+/* Pointing at a strip: a box laid over each strip (32 px on the card, 30 px in the history) holds a line at the time
+   under the pointer, 2 px in the accent colour with a halo on the pointed day and faint on the others, and on the
+   pointed day a marker just above the strip and the pop-up 8 px clear of it (both below it when flipped). The pop-up's
+   centre keeps --point-edge from the strip's ends (the card works it out exactly from the pop-up's width). None of it
+   takes the pointer. */
+.point {
+  --point-edge: 113px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32px;
+  pointer-events: none;
+}
+.point-clip {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+.point-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -1px;
+  background: var(--primary);
+  opacity: .45;
+}
+.point-line.hot {
+  width: 2px;
+  opacity: 1;
+  box-shadow: 0 0 0 1px var(--surface);
+}
+.point-mark {
+  position: absolute;
+  z-index: 2;
+  bottom: 100%;
+  width: 0;
+  height: 0;
+  margin-left: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid var(--primary);
+}
+.point-mark.below {
+  bottom: auto;
+  top: 100%;
+  border-top: 0;
+  border-bottom: 7px solid var(--primary);
+}
+.point-popup {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .4);
+  color: var(--text);
+  text-align: left;
+  pointer-events: none;
+}
+.point-popup.below {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.point-head {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.point-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.point-key {
+  flex: none;
+  width: 12px;
+  height: 6px;
+  margin-top: 5px;
+}
+.point-key.schedule, .point-key.timer {
+  height: 10px;
+  margin-top: 3px;
+}
+.point-key.schedule {
+  background: var(--sched-key);
+}
+.point-key.timer {
+  background: var(--timer-key);
+}
+.point-key.wait {
+  background: var(--tick);
+}
+.point-key.gas {
+  background: var(--gas);
+}
+.point-key.electric {
+  background: var(--elec);
+}
+.point-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.point-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.point-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--secondary);
 }
 
 /* The legend's swatches: tints as blocks, bars as lines, and the waiting bar with its try lines */
@@ -304,6 +432,9 @@ ha-card {
 .day {
   display: flex;
   flex-direction: column;
+}
+.day-head {
+  position: relative;
 }
 .day-button {
   font: inherit;
