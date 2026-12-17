@@ -130,7 +130,7 @@ function boardDay(i, quiet) {
 // `failed` is the failed-ignition total when the history starts.
 function boardHistory(failed, quiet = false) {
   const series = Object.fromEntries(['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right', 'element_1',
-    'element_2', 'target', 'vacation', 'timer'].map(key => [key, []]));
+    'element_2', 'target', 'vacation', 'timer', 'bottom', 'top'].map(key => [key, []]));
   const add = (key, s, t) => {
     const points = series[key];
     if (points[points.length - 1]?.s !== s) points.push({s, t:Math.round(t / 1000) * 1000});
@@ -138,8 +138,17 @@ function boardHistory(failed, quiet = false) {
   const start = localTime(-(HISTORY_DAYS - 1), 0), now = Date.now(), tries = [];
   for (const key of ['load_shedding', 'burner_left', 'burner_right', 'element_1', 'element_2', 'vacation']) add(key, 'off', start);
   add('target', '0', start); add('timer', '0', start);
+  let water = 45, upper = 49;
   for (let i = HISTORY_DAYS - 1; i >= 0; i--) {
     const d = boardDay(i, quiet), time = minutes => localTime(-i, 0) + minutes * MINUTE;
+    // The bottom warms during each heating run. The top follows it more slowly.
+    for (let m = 0; m < (i ? 1440 : NOW_MINUTES); m += 5) {
+      add('bottom', water.toFixed(1), time(m));
+      add('top', upper.toFixed(1), time(m));
+      upper += (water + 4 - upper) * .18;
+      const heating = ([s, e]) => s <= m && m < e;
+      water = Math.min(55, water + (d.gas.some(heating) ? 1.5 : d.elec.some(heating) ? .6 : (22 - water) * .008));
+    }
     // The effective target and the timer's minutes left, at every schedule entry and timer start and end.
     const marks = [...new Set([...SCHEDULE, ...d.timers].flat())].filter(m => i > 0 || m <= NOW_MINUTES).sort((a, b) => a - b);
     for (const m of marks) {
@@ -178,7 +187,7 @@ const QUIET_HISTORY = boardHistory(87, true);
 const latest = (history, key) => history[key][history[key].length - 1];
 // The readings now, from the end of the history, with the waiting total a geyser might have.
 const shedNow = history => ({...Object.fromEntries(['load_shedding', 'failed_ignitions', 'burner_left', 'burner_right',
-  'element_1', 'element_2', 'target', 'vacation', 'timer'].map(key => [key, latest(history, key).s])),
+  'element_1', 'element_2', 'target', 'vacation', 'timer', 'bottom', 'top'].map(key => [key, latest(history, key).s])),
   shedding_time:'1460', gas_retry:latest(history, 'load_shedding').s === 'on'
     ? new Date(latest(history, 'load_shedding').t + WAIT).toISOString() : 'unknown'});
 // Ground Flr - Master bath waits for gas in its midday schedule window, with demand (bottom more than 5 °C under the
@@ -559,7 +568,15 @@ function legend(root, at) {
   const box = root.querySelector('.legend')?.getBoundingClientRect();
   if (!box) return [`${at}: no legend`];
   const keys = shown(root.querySelectorAll('.legend .key'));
-  return [...(keys.length !== 5 ? [`${at}: ${keys.length} legend keys`] : []),
+  // Across all strips the outer edges of the temperature stroke reach both limits, even on a zoomed range.
+  const lines = [...root.querySelectorAll('.temperature-line path')].map(path => {
+    const box = path.getBoundingClientRect(), strip = path.closest('.strip').getBoundingClientRect();
+    const half = parseFloat(getComputedStyle(path).strokeWidth) / 2;
+    return {above:box.top - half - strip.top, below:strip.bottom - box.bottom - half};
+  });
+  const reaches = edge => Math.abs(Math.min(...lines.map(line => line[edge]))) < .1;
+  return [...(keys.length !== 6 ? [`${at}: ${keys.length} legend keys`] : []),
+    ...(!reaches('above') || !reaches('below') ? [`${at}: temperature misses strip edges`] : []),
     ...(crowded(keys, 6) ? [`${at}: legend keys overlap`] : []), ...(outside(keys, box) ? [`${at}: a legend key leaves it`] : [])];
 }
 
@@ -692,7 +709,11 @@ function checkPoint(container, frame, point, zoom, at) {
   if (slot.dataset.point !== strip.dataset.strip) problems.push(`${at}: the pop-up is on another day`);
   if (popup.closest('button')) problems.push(`${at}: the pop-up is inside a button`);
   const label = (strip.closest('.day') || strip.closest('.day-row')).querySelector('.day-label, .day-name').textContent;
-  const head = words(popup.querySelector('.point-head').textContent);
+  const title = popup.querySelector('.point-head').cloneNode(true);
+  const temperature = title.querySelector('.point-temperature');
+  if (!/^Bottom [\d.]+°C$/.test(temperature?.textContent)) problems.push(`${at}: no bottom temperature in the pop-up`);
+  temperature?.remove();
+  const head = words(title.textContent);
   const said = `${label} · ${clockOf(Math.floor(minute))}${point.snap ? ` · ${point.snap.what}` : ''}`;
   if (head !== words(said)) problems.push(`${at}: the pop-up says ${head}`);
   const keys = [...popup.querySelectorAll('.point-key')].map(k => k.classList[1]).join();

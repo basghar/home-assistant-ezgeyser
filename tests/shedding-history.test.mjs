@@ -68,6 +68,8 @@ test('the history keys are card keys, and three days are shown', () => {
     'target',
     'vacation',
     'timer',
+    'bottom',
+    'top',
   ]);
   assert.equal(DAYS_SHOWN, 3);
 });
@@ -521,7 +523,77 @@ test('gas and electric are either burner or either element on; unavailable ends 
     [at(8, 8, 12), at(8, 8, 30)],
   ]);
   // Missing entities leave their layers empty.
-  assert.deepEqual(timeline({}, NOW), { gas: [], electric: [], schedule: [], timer: [] });
+  assert.deepEqual(timeline({}, NOW), {
+    gas: [],
+    electric: [],
+    schedule: [],
+    timer: [],
+    temperature: { key: 'bottom', points: [], unit: '°C' },
+    bottom: { key: 'bottom', points: [], unit: '°C' },
+  });
+});
+
+test('bottom temperature shares one scale across selected days and rescales to the visible hours', () => {
+  const bottom = [
+    p('30', at(6, 0, 0)),
+    p('60', at(6, 12, 0)),
+    p('10', at(7, 0, 0)),
+    p('40', at(7, 5, 0)),
+    p('45', at(7, 7, 0)),
+    p('50', at(7, 8, 0)),
+    p('90', at(7, 10, 0)),
+    p('45', at(8, 0, 0)),
+  ];
+  const base = { episodes: [], timeline: timeline({ bottom }, NOW), days: DAYS, now: NOW, hass: HASS };
+  const [today, monday, sunday] = overviewView(base).rows;
+  assert.equal(sunday.temperature.path, 'M0 75H50V37.5H100');
+  assert.equal(monday.temperature.scale, '10°C – 90°C');
+  assert.match(monday.temperature.path, /^M0 100H.*V0H100$/);
+  assert.equal(today.temperature.path, 'M0 56.25H42.569');
+  // 6–10 AM includes Sunday's 30 and Monday's 40 already in effect at 6, but excludes the 90 at 10.
+  const zoomed = dayRows({ ...base, zoom: { from: 360, to: 600 } });
+  assert.deepEqual(
+    zoomed.map((row) => row.temperature.path),
+    ['M0 25H100', 'M0 50H25V25H50V0H100', 'M0 100H100'],
+  );
+  assert.ok(zoomed.every((row) => row.temperature.scale === '30°C – 50°C'));
+  assert.match(zoomed[1].spoken, /bottom temperature 40°C – 50°C/);
+  const single = dayRows({ ...base, days: [DAYS[0]] });
+  assert.deepEqual(single[0].temperature, { key: 'bottom', path: 'M0 50H42.569', range: '45°C', scale: '45°C' });
+  assert.equal(dayRows({ ...base, zoom: { from: 660, to: 720 } })[0].temperature, null);
+});
+
+test('unknown temperatures leave gaps on the line and in the pointer, including when zoomed into a gap', () => {
+  const bottom = [
+    p('unknown', at(7, 0, 0)),
+    p('95.5', at(7, 6, 0)),
+    p('unavailable', at(7, 12, 0)),
+    p('104', at(7, 18, 0)),
+    p('unknown', at(8, 0, 0)),
+  ];
+  const base = {
+    episodes: [],
+    timeline: timeline({ bottom }, NOW, '°C', { bottomUnit: '°F' }),
+    days: DAYS,
+    now: NOW,
+    hass: HASS,
+  };
+  const [today, monday, sunday] = dayRows(base);
+  assert.deepEqual(monday.temperature, {
+    key: 'bottom',
+    path: 'M25 100H50M75 0H100',
+    range: '95.5°F – 104°F',
+    scale: '95.5°F – 104°F',
+  });
+  assert.equal(today.temperature, null);
+  assert.equal(sunday.temperature, null);
+  assert.equal(dayRows({ ...base, zoom: { from: 780, to: 960 } })[1].temperature, null);
+  const read = (minute) => pointView({ ...base, point: { day: monday.key, minute } }).temperature;
+  assert.equal(read(359), null);
+  assert.equal(read(360), '95.5°F');
+  assert.equal(read(720), null);
+  assert.equal(read(1080), '104°F');
+  assert.equal(read(1440), '104°F');
 });
 
 test('a timer runs while its minutes left are above 0; a schedule while the target wants heat and nothing holds it', () => {
@@ -1083,6 +1155,7 @@ test('the pointer view: the day as its strip names it, the time, the line on the
       day: String(DAYS[1].start),
       at: '60.42%',
       head: 'Mon 7 · 2:30 PM',
+      temperature: null,
       edge: null,
       rows: ['timer', 'wait'],
       snapped: false,
@@ -1250,6 +1323,7 @@ test('snapped: the head names the edge, the line sits on it, and what ends there
       day: key,
       at: '61.81%',
       head: 'Mon 7 · 2:50 PM',
+      temperature: null,
       edge: 'wait ended, gas started',
       rows: ['timer', 'wait', 'gas'],
       snapped: true,

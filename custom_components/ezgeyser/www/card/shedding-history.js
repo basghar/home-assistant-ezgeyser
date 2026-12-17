@@ -1,5 +1,5 @@
 // Gas load shedding over the last few days, for the load shedding card: Home Assistant's recorded history of the
-// geyser's load-shedding, failed-ignition, flame, element, target, vacation and timer entities, turned into episodes (one
+// geyser's waits, failed ignitions, flames, elements, temperatures, vacation and timer, turned into episodes (one
 // unbroken stretch of 10-minute waits), into what heated and what was planned (timeline), and into a strip per day.
 // Everything is worked out in the browser; the integration adds no entity.
 import { clockTime, displayZone } from './schedule.js';
@@ -15,6 +15,8 @@ export const HISTORY_KEYS = [
   'target',
   'vacation',
   'timer',
+  'bottom',
+  'top',
 ];
 
 const SECOND = 1000;
@@ -371,15 +373,21 @@ function scheduleStretches(series, now, unit) {
  * A missing entity leaves its layer empty.
  *
  * @param unit  the target sensor's unit of measurement (the history has no attributes); °C when not given
- * @returns     { gas, electric, schedule, timer }: merged, sorted intervals in milliseconds
+ * @param temperature  the selected tank sensor and the units of the two recorded temperature series
+ * @returns     merged heating and plan intervals, plus the selected temperature changes
  */
-export function timeline(series, now, unit) {
+export function timeline(series, now, unit, temperature = {}) {
+  const { key = 'bottom', topUnit = '°C', bottomUnit = '°C' } = temperature;
+  const bottom = { key: 'bottom', points: series.bottom || [], unit: bottomUnit };
+  const top = { key: 'top', points: series.top || [], unit: topUnit };
   const either = (a, b) => merge([...stretches(series[a], isOn, now), ...stretches(series[b], isOn, now)]);
   return {
     gas: either('burner_left', 'burner_right'),
     electric: either('element_1', 'element_2'),
     schedule: merge(scheduleStretches(series, now, unit)),
     timer: merge(stretches(series.timer, timerRuns, now)),
+    temperature: key === 'none' ? null : key === 'top' ? top : bottom,
+    bottom,
   };
 }
 
@@ -404,6 +412,65 @@ export function dayPart(day, zoom = WHOLE_DAY) {
     from: day.start + (zoom.from / DAY_MINUTES) * length,
     to: day.start + (zoom.to / DAY_MINUTES) * length,
   };
+}
+
+// Last recorded state at a time, or -1 before the first. Zooming and pointing both use the value in effect then.
+function readingIndex(points, time) {
+  let lo = 0;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].t <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+const temperatureText = (value, unit, lang) =>
+  `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(value)}${unit}`;
+
+// Each recorded value holds until the next change. Clip first so only the visible readings set the scale.
+// An unknown state breaks the line, and today's line stops at now even when the window extends beyond it.
+function temperatureSpans(points, { from, to }, now) {
+  const end = Math.min(to, now);
+  const spans = [];
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = Math.max(0, readingIndex(points, from)); i < points.length && points[i].t < end; i++) {
+    const start = Math.max(from, points[i].t);
+    const stop = Math.min(end, points[i + 1]?.t ?? end);
+    const value = toNumber(points[i].s);
+    if (stop <= start || !Number.isFinite(value)) continue;
+    spans.push({ start, stop, value });
+    low = Math.min(low, value);
+    high = Math.max(high, value);
+  }
+  return { spans, low, high };
+}
+
+// Every day uses the same vertical scale, including days further down the scroll box. The SVG's y=0 is the top.
+function temperatureLines(sensor, windows, now, lang) {
+  if (!sensor?.points.length) return windows.map(() => null);
+  const days = windows.map((part) => temperatureSpans(sensor.points, part, now));
+  const low = Math.min(...days.map((day) => day.low));
+  const high = Math.max(...days.map((day) => day.high));
+  if (low > high) return windows.map(() => null);
+  const format = (n) => temperatureText(n, sensor.unit, lang);
+  const range = (min, max) => (min === max ? format(min) : `${format(min)} – ${format(max)}`);
+  const scale = range(low, high);
+  return days.map(({ spans, low: min, high: max }, index) => {
+    if (!spans.length) return null;
+    const { from, to } = windows[index];
+    const x = (t) => +(((t - from) / (to - from)) * 100).toFixed(3);
+    const path = spans
+      .map(({ start, stop, value }, i) => {
+        const y = high === low ? 50 : +(((high - value) / (high - low)) * 100).toFixed(2);
+        const move = spans[i - 1]?.stop === start ? `V${y}` : `M${x(start)} ${y}`;
+        return `${move}H${x(stop)}`;
+      })
+      .join('');
+    return { key: sensor.key, path, range: range(min, max), scale };
+  });
 }
 
 // An episode's wait as the strips draw it: its shown span, at least a minute long, so a short one is still found.
@@ -434,7 +501,7 @@ function episodeRow(episode, hass, now) {
 /**
  * One strip per day, newest first (as `days`), drawn for the zoom window: positions are percent strings of the window,
  * and every layer is cut to it. Back to front: schedule and timer bands (a timer wins over a schedule), the wait with a
- * tick per failed try, gas, electric, and today's veil over the future with a line at now.
+ * tick per failed try, gas, electric, the temperature line and today's veil over the future with a line at now.
  */
 export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, hass, zoom = WHOLE_DAY }) {
   const lang = hass.locale?.language || 'en';
@@ -446,9 +513,11 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
   const waits = merge(shown.map((e) => waitSpan(e, now)));
   const tries = shown.flatMap((e) => e.waitStarts ?? [e.start]);
   const schedule = minus(plan.schedule, plan.timer);
+  const windows = days.map((day) => dayPart(day, zoom));
+  const temperatures = temperatureLines(plan.temperature, windows, now, lang);
 
-  return days.map((day) => {
-    const { from, to } = dayPart(day, zoom);
+  return days.map((day, index) => {
+    const { from, to } = windows[index];
     const at = (time) => ((time - from) / (to - from)) * 100;
     const place = ([s, e]) => {
       const width = Math.max(at(e) - at(s), MIN_WIDTH);
@@ -461,6 +530,7 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
     const wait = inside(waits);
     const gas = inside(plan.gas);
     const electric = inside(plan.electric);
+    const temperature = temperatures[index];
     const minutes = {
       wait: wholeMinutes(totalMs(wait)),
       gas: wholeMinutes(totalMs(gas)),
@@ -486,6 +556,7 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
       ticks: tries.filter((t) => t >= from && t < to).map((t) => ({ left: percent(at(t)) })),
       gas: gas.map(place),
       electric: electric.map(place),
+      temperature,
       veil: today && now < to ? place([Math.max(now, from), to]) : null,
       now: today && now > from && now < to ? { left: percent(at(now)) } : null,
       minutes,
@@ -494,7 +565,8 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
       electricText: minutes.electric ? shortDuration(minutes.electric, lang) : '—',
       spoken:
         `${label}: ${minutes.wait ? `waited ${spokenDuration(minutes.wait)} for gas` : 'no waiting for gas'}, ` +
-        `gas ${spoken(minutes.gas)}, electric ${spoken(minutes.electric)}`,
+        `gas ${spoken(minutes.gas)}, electric ${spoken(minutes.electric)}` +
+        (temperature ? `, ${temperature.key} temperature ${temperature.range}` : ''),
       episodes: listed,
     };
   });
@@ -733,7 +805,7 @@ export function pointRows({
  * and `edge`, when the pointer snapped to one, what is there: the pop-up's head says 'Sat 12 · 6:20 PM · wait ended,
  * gas started'.
  *
- * @returns { day, at, head, edge, rows, snapped, flip, touch }, or null when the day is not shown
+ * @returns { day, at, head, temperature, edge, rows, snapped, flip, touch }, or null when the day is not shown
  */
 export function pointView({ point, days, episodes, timeline: plan = NO_TIMELINE, now, hass, zoom = WHOLE_DAY }) {
   const day = point && days.find((d) => String(d.start) === point.day);
@@ -743,8 +815,14 @@ export function pointView({ point, days, episodes, timeline: plan = NO_TIMELINE,
   const { snap } = point;
   const time = snap ? snap.time : day.start + (point.minute / DAY_MINUTES) * (day.end - day.start);
   const label = dayLabel(day, now, lang, displayZone(hass));
+  // The tooltip always reports the bottom sensor, independently of the graph selector.
+  const sensor = plan.bottom;
+  // The pointer can round to the right edge. Use the last state inside the strip, before the next window starts.
+  const at = Math.min(time, part.to - 1);
+  const value = sensor && at <= now ? toNumber(sensor.points[readingIndex(sensor.points, at)]?.s) : NaN;
   return {
     day: point.day,
+    temperature: Number.isFinite(value) ? temperatureText(value, sensor.unit, lang) : null,
     at: snap
       ? percent(((snap.time - part.from) / (part.to - part.from)) * 100)
       : percent(((point.minute - zoom.from) / (zoom.to - zoom.from)) * 100),

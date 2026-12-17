@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.6 (2026-12-18)
+
+- The gas load shedding card now shows the bottom tank temperature over each day's heating and waiting bars.
+  All selected days share a scale. The lowest reading in the visible hours touches the bottom edge and the highest
+  touches the top. The legend shows the range, which updates as you zoom or change dates.
+- In History, choose **Top**, **Bottom** or **None** above the graph. The dashboard keeps showing the bottom sensor.
+  Hover or press a strip in either view to see the bottom reading at that time, even when the line is hidden.
+
 ## 0.8.5 (2026-12-14)
 
 - Load shedding card and history: the pointer snaps to the start or end of an event within 6 px, so you can read its

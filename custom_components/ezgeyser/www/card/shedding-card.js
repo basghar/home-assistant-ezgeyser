@@ -252,6 +252,8 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       const deviceId = this._config.device_id;
       this._ids = deviceId ? deviceEntities(hass.entities || {}, deviceId) : {};
       this._historyIds = Object.fromEntries(HISTORY_KEYS.map((key) => [key, this._ids[key] || null]));
+      // The dashboard always shows the bottom sensor. Only History needs both series for instant switching.
+      this._overviewIds = { ...this._historyIds, top: null };
       const key = JSON.stringify([deviceId, this._historyIds]);
       if (key !== this._key) {
         this._key = key;
@@ -269,7 +271,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     }
     if (this._usable() && this._fetchedDay === null) this._fetch();
     else if (this._series) {
-      const series = withLive(this._series, this._historyIds, hass.states);
+      const series = withLive(this._series, this._overviewIds, hass.states);
       if (series !== this._series) {
         this._series = series;
         this._version = (this._version || 0) + 1;
@@ -278,25 +280,24 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._update();
   }
 
-  // The load shedding flag and at least one flame sensor; the failed-ignition count, the elements, the target, vacation
-  // and the timer are optional (a missing one leaves its layer of the strips empty).
+  // The load shedding flag and at least one flame sensor; the failed-ignition count, the elements, the target, vacation,
+  // the timer and the temperature sensors are optional (a missing one leaves its layer of the strips empty).
   _usable() {
     const ids = this._historyIds;
     return Boolean(ids?.load_shedding && (ids.burner_left || ids.burner_right));
   }
 
-  // What heated and what was planned, from a history. The history has no attributes, so the target's unit comes from
-  // its state now.
-  _timeline(series, now) {
-    const unit = this._hass.states?.[this._historyIds.target]?.attributes?.unit_of_measurement;
-    return timeline(series, now, unit);
+  // The history has no attributes, so read each temperature unit from the entity's current state.
+  _timeline(series, now, key = 'bottom') {
+    const unit = (key) => this._hass.states?.[this._historyIds[key]]?.attributes?.unit_of_measurement;
+    return timeline(series, now, unit('target'), { key, bottomUnit: unit('bottom'), topUnit: unit('top') });
   }
 
   _fetch() {
     const hass = this._hass;
     if (!hass || !this._usable()) return;
     const token = ++this._fetchToken;
-    const ids = this._historyIds;
+    const ids = this._overviewIds;
     const now = Date.now();
     const days = dayWindows(now, displayZone(hass));
     this._fetchedDay = days[0].start;
@@ -462,6 +463,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       draft: null,
       episode: null,
       zoom: { ...WHOLE_DAY },
+      temperature: 'bottom',
       menuOpen: false,
       pointer: { region: this._content, box: this._window, coarse: false, point: null, data: null },
     };
@@ -558,6 +560,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       details.draft !== null,
       details.episode,
       details.zoom,
+      details.temperature,
       details.menuOpen,
       name,
       hass.locale,
@@ -567,7 +570,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._windowSignature = signature;
 
     const episodes = details.series ? findEpisodes(details.series, now) : [];
-    const plan = details.series ? this._timeline(details.series, now) : undefined;
+    const plan = details.series ? this._timeline(details.series, now, details.temperature) : undefined;
     const view = detailsView({
       episodes,
       timeline: plan,
@@ -582,7 +585,13 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._write(
       '_content',
       '_contentHtml',
-      detailsContent({ state, view, showAll: details.showAll, menuOpen: details.menuOpen }),
+      detailsContent({
+        state,
+        view,
+        showAll: details.showAll,
+        menuOpen: details.menuOpen,
+        temperature: details.temperature,
+      }),
     );
     details.pointer.data = details.series
       ? { episodes, timeline: plan, days: details.windows, now, zoom: details.zoom }
@@ -652,6 +661,13 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     const now = Date.now();
     const zone = displayZone(this._hass);
     if (hit('[data-menu]')) return this._toggleMenu();
+    const temperature = hit('[data-temperature]')?.dataset.temperature;
+    if (['top', 'bottom', 'none'].includes(temperature)) {
+      details.temperature = temperature;
+      details.menuOpen = false;
+      details.pointer.point = null;
+      return this._renderWindow();
+    }
     const option = hit('[data-option]');
     if (option) return this._pickWindow({ from: Number(option.dataset.from), to: Number(option.dataset.to) });
     // A click anywhere outside the Show control closes its menu, and then does what it does.

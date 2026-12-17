@@ -376,6 +376,38 @@ dialog.history::backdrop {
   font-weight: 500;
   color: var(--faint);
 }
+.temperature-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 16px;
+}
+.temperature-options {
+  display: flex;
+  width: 210px;
+  height: 34px;
+  border: 1px solid var(--line-strong);
+}
+@container history (max-width: 759px) {
+  .temperature-select {
+    flex: 1 1 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+  .temperature-options {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .temperature-options .preset {
+    flex: 1 0 auto;
+    padding: 0 4px;
+  }
+  .window-select .select {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .select {
   position: relative;
   flex: 0 1 300px;

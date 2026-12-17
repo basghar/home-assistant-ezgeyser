@@ -47,6 +47,13 @@ export const strip = (row, grid) => html`
     ${row.ticks.map((t) => html`<span class="tick" style="left: ${t.left}"></span>`)}
     ${row.gas.map(bar('gas'))}
     ${row.electric.map(bar('electric'))}
+    ${
+      row.temperature &&
+      html`
+        <svg class="temperature-line" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path d="${row.temperature.path}" vector-effect="non-scaling-stroke"/>
+        </svg>`
+    }
     ${row.veil && html`<span class="veil" style="left: ${row.veil.left}; width: ${row.veil.width}"></span>`}
     ${row.now && html`<span class="now" style="left: ${row.now.left}"></span>`}
   </span>`;
@@ -73,6 +80,8 @@ export const pointLayer = (point, hot) => html`
       <div class="point-popup${point.flip ? ' below' : ''}${point.touch ? ' touch' : ''}" role="tooltip"
            style="left: clamp(var(--point-edge), ${point.at}, calc(100% - var(--point-edge)))">
         <div class="point-head"><div class="point-head-line"><span>${point.head}</span>${
+          point.temperature && html`<span class="point-temperature">Bottom ${point.temperature}</span>`
+        }${
           point.edge && html`<span class="point-edge"><span class="point-sep"> · </span>${edgeWords(point.edge)}</span>`
         }</div></div>
         ${point.rows.map(
@@ -135,13 +144,24 @@ const AXIS = html`
 // The waiting swatch draws three try lines on its bar.
 export const WAITING_SWATCH = html`<span class="swatch waiting"><span></span><span></span><span></span></span>`;
 
-const LEGEND = html`
+export function temperatureKey(rows) {
+  const sensor = rows.find((row) => row.temperature)?.temperature;
+  return (
+    sensor &&
+    html`<span class="key"><span class="swatch temperature"></span>${
+      sensor.key === 'top' ? 'Top' : 'Bottom'
+    } temp · ${sensor.scale}</span>`
+  );
+}
+
+const legend = (rows) => html`
   <div class="legend">
     <span class="key"><span class="swatch schedule"></span>Schedule</span>
     <span class="key"><span class="swatch timer"></span>Timer</span>
     <span class="key"><span class="swatch gas"></span>Gas</span>
     <span class="key"><span class="swatch electric"></span>Electric</span>
     <span class="key">${WAITING_SWATCH}Waiting · a line per failed try</span>
+    ${temperatureKey(rows)}
   </div>`;
 
 const footer = ({ total, days }) => html`
@@ -161,7 +181,7 @@ export function sheddingCard(model) {
     <div class="days">
       ${model.rows.map((row) => day(row, row.key === model.open))}
       ${AXIS}
-      ${LEGEND}
+      ${legend(model.rows)}
     </div>
     ${footer(model)}`;
 }

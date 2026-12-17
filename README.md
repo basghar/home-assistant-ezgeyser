@@ -190,9 +190,13 @@ it takes a whole section's width.
   half shows the time waiting for gas, with a line per failed try, and the time on gas; the bottom half the time on
   electric. Today greys out the hours still to come and marks now. Above each strip, how long the geyser waited. The
   **Load shedding** badge shows while the geyser is waiting.
-- **Point at a strip** to see what happened then: a line marks the time, and a pop-up lists the schedule or timer,
-  the wait for gas and the heating at that moment, each with its full times. Near the start or end of an event the
-  line snaps to it and the pop-up names it, with its exact minute. On a touch screen, press and slide.
+- **Bottom temp** shows the bottom tank sensor on one scale across all selected days. The lowest temperature in
+  the visible hours touches the bottom edge and the highest touches the top. The legend shows both values.
+  Changing the dates or zoom updates the scale. A constant temperature across the selection sits in the middle.
+  Gaps mean the sensor had no reading.
+- **Point at a strip** to see the bottom temperature and what happened then. A line marks the time, and a pop-up lists
+  the schedule or timer, the wait for gas and the heating at that moment, each with its full times. Near the start or
+  end of an event the line snaps to it and the pop-up names it, with its exact minute. On a touch screen, press and slide.
 - **Tap a day** to list its episodes, newest first: the times, how long each lasted, the tries, and how it ended:
   **Lit**, **Stopped trying** (the waits ended without a flame, for example because heating was turned off), or
   **Ongoing**. Tap it again to close it.
@@ -226,6 +230,9 @@ it takes a whole section's width.
 - **Tiles:** the episodes, the tries, the time without gas and the longest episode, over the whole range.
 - **By day:** a strip per day like the card's, pop-up included, with each day's waiting, gas and electric time,
   under a summary. More than 7 days scroll. Days older than the recorded history are marked **No history**.
+- **Temperature** above the graph switches the line between **Top**, **Bottom** (default) and **None**. It applies
+  only to the open History window. The dashboard keeps the bottom line. In both views, hovering or pressing a
+  strip shows the bottom reading at that time whenever available, even with **Top** or **None** selected.
 - **Zoom:** **Show** picks the whole day or one of the schedule or timer windows in the range. Or drag the zoom bar
   under the strips: its ends to resize, its middle to move; the arrow keys work too. The strips, the day figures, the
   summary and the episode list follow it.

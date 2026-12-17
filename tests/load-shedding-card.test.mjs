@@ -133,6 +133,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const KEYS = [
   'top',
+  'bottom',
   'load_shedding',
   'failed_ignitions',
   'burner_left',
@@ -219,7 +220,8 @@ function states({ ids }, shedding = 'on') {
   const state = (s, iso, attributes = {}) => ({ state: s, attributes, last_changed: iso, last_updated: iso });
   const old = '2026-12-05T18:00:00Z';
   return {
-    [ids.top]: state('51.8', '2026-12-08T10:00:00Z'),
+    [ids.top]: state('62', '2026-12-08T10:00:00Z'),
+    [ids.bottom]: state('51.8', '2026-12-08T10:00:00Z'),
     [ids.load_shedding]: state(shedding, '2026-12-08T09:41:00Z'),
     [ids.failed_ignitions]: state('104', '2026-12-08T10:01:10Z'),
     [ids.burner_left]: state('off', '2026-12-08T07:30:00Z'),
@@ -345,6 +347,7 @@ test('loads the history once, then shows the header, badge, three day rows, axis
     MASTER.ids.target,
     MASTER.ids.vacation,
     MASTER.ids.timer,
+    MASTER.ids.bottom,
   ]);
   await flush();
   const html = t.html();
@@ -408,7 +411,7 @@ test('loads the history once, then shows the header, badge, three day rows, axis
         .split('</div>')[0]
         .matchAll(/<\/span>([^<]+)<\/span>/g),
     ].map((m) => m[1]),
-    ['Schedule', 'Timer', 'Gas', 'Electric', 'Waiting · a line per failed try'],
+    ['Schedule', 'Timer', 'Gas', 'Electric', 'Waiting · a line per failed try', 'Bottom temp · 51.8°C'],
   );
   assert.match(html, /<div class="total"><strong>2 h 19 m<\/strong> without gas · 3 days<\/div>/);
   // The footer's History button opens the history window.
@@ -489,14 +492,14 @@ test('missing entities explain the version or disabled entities, without a fetch
   assert.doesNotMatch(t.html(), /class="days"/);
 });
 
-test('a geyser without the element, target, vacation and timer entities still shows its waiting and gas', async () => {
-  const bare = geyser('bare-device', 'bare', ['element_1', 'element_2', 'target', 'vacation', 'timer']);
+test('a geyser without the optional sensors still shows its waiting and gas', async () => {
+  const bare = geyser('bare-device', 'bare', ['element_1', 'element_2', 'target', 'vacation', 'timer', 'bottom']);
   const t = setup({ device: bare, config: { device_id: 'bare-device' } });
   t.card.hass = { ...t.hass, entities: { ...t.hass.entities, ...bare.entities } };
   await flush();
   assert.equal(t.calls[t.calls.length - 1].entity_ids.length, 4);
   assert.match(t.html(), /class="day-waited">Waited 42 min</);
-  assert.doesNotMatch(t.html(), /class="band|class="electric"/);
+  assert.doesNotMatch(t.html(), /class="band|class="electric"|temperature-line|Bottom temp/);
 });
 
 test('a failed history request says the history is unavailable', async () => {
@@ -614,7 +617,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   assert.equal(t.calls.length, 2, 'its own fetch');
   assert.equal(t.calls[1].start_time, WEEK_START);
   assert.equal(t.calls[1].end_time, new Date(NOW).toISOString());
-  assert.equal(t.calls[1].entity_ids.length, 9);
+  assert.deepEqual(t.calls[1].entity_ids, [...t.calls[0].entity_ids, MASTER.ids.top]);
   assert.match(t.content(), /<p class="window-message" role="status">Loading the history…<\/p>/);
   const controls = t.controls();
   assert.match(controls, /<h2 class="title" id="history-title">Gas load shedding<\/h2>/);
@@ -1349,6 +1352,68 @@ const textOf = (markup) =>
 
 // The pointed strip's marker: its classes and place.
 const markOf = (box) => /<span class="(point-mark[^"]*)"\s*style="left: ([\d.]+%)">/.exec(box.html)?.slice(1);
+
+test('the card and History share the bottom temperature, with local zoom and live updates without another request', async () => {
+  const t = await openWindow({
+    answer: async () => ({
+      ...history(MASTER),
+      [MASTER.ids.bottom]: [
+        { s: '30', lu: at('2026-12-07T00:00:00Z') },
+        { s: '40', lu: at('2026-12-07T06:00:00Z') },
+        { s: '50', lu: at('2026-12-07T12:00:00Z') },
+      ],
+    }),
+  });
+  await flush();
+  const day = /<path d="M0 100H25V54.13H50V8.26H100" vector-effect="non-scaling-stroke"/;
+  for (const html of [t.html(), t.content()]) {
+    assert.match(html, day);
+    assert.match(html, /class="swatch temperature"><\/span>Bottom temp · 30°C – 51.8°C/);
+  }
+  pointing(t.card.haCard.listeners, 288)('pointermove', MON, 540);
+  assert.match(popupOf(t.card.haCard.boxes[MON]), /class="point-temperature">Bottom 40°C/);
+  t.card._setZoom({ from: 360, to: 1080 });
+  assert.match(t.content(), /<path d="M0 100H50V15.25H100"/);
+  assert.match(t.content(), /Bottom temp · 40°C – 51.8°C/);
+  assert.match(t.html(), day);
+  t.card.hass = {
+    ...t.hass,
+    states: { ...t.hass.states, [MASTER.ids.bottom]: { state: '56.2', last_changed: '2026-12-08T10:12:00Z' } },
+  };
+  for (const html of [t.html(), t.content()]) assert.match(html, /bottom temperature 50°C – 56.2°C/);
+  assert.match(t.html(), /Bottom temp · 30°C – 56.2°C/);
+  assert.match(t.content(), /Bottom temp · 40°C – 56.2°C/);
+  assert.equal(t.calls.length, 2);
+});
+
+test('only History switches the graph, and every tooltip still shows the recorded bottom reading', async () => {
+  const t = await openWindow({
+    answer: async () => ({
+      ...history(MASTER),
+      [MASTER.ids.bottom]: [{ s: '36.4', lu: at('2026-12-07T00:00:00Z') }],
+      [MASTER.ids.top]: [{ s: '47.1', lu: at('2026-12-07T00:00:00Z') }],
+    }),
+  });
+  await flush();
+  const overview = t.html();
+  assert.doesNotMatch(overview, /data-temperature/);
+  assert.match(overview, /Bottom temp · 36.4°C – 51.8°C/);
+  assert.match(t.content(), /data-temperature="bottom"[^>]*aria-pressed="true"/);
+  t.card._setZoom({ from: 360, to: 1080 });
+  const point = pointing(t.card.window.listeners, 1440);
+  for (const key of ['top', 'none', 'bottom']) {
+    t.click({ 'data-temperature': key });
+    assert.match(t.content(), new RegExp(`data-temperature="${key}"[^>]*aria-pressed="true"`));
+    assert.equal(t.html(), overview);
+    assert.match(t.content(), /data-zoom-bar[^>]*aria-valuenow="360"/);
+    if (key === 'none') assert.doesNotMatch(t.content(), /temperature-line|swatch temperature/);
+    if (key === 'top') assert.match(t.content(), /Top temp · 47.1°C – 62°C/);
+    if (key === 'bottom') assert.match(t.content(), /Bottom temp · 36.4°C – 51.8°C/);
+    point('pointermove', MON, 720);
+    assert.match(popupOf(t.card.content.boxes[MON]), /class="point-temperature">Bottom 36.4°C/);
+  }
+  assert.equal(t.calls.length, 2);
+});
 
 test('pointing at a card strip: a line on every strip, the pop-up beside the button; redrawn only for a new moment', async () => {
   const t = setup();

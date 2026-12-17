@@ -38,6 +38,7 @@ export const SHEDDING_STYLE = `
   --timer-swatch: rgba(0, 150, 136, .5);
   --gas: #D9412C;
   --elec: #E0A000;
+  --temperature: #00518A;
   --wait: rgba(27, 27, 31, .2);
   --tick: #3F3E48;
   --wait-text: #55545E;
@@ -84,6 +85,7 @@ export const SHEDDING_STYLE = `
   --timer-swatch: rgba(72, 214, 190, .5);
   --gas: #FF6A55;
   --elec: #FFC83D;
+  --temperature: #78E2FF;
   --wait: rgba(255, 255, 255, .24);
   --tick: #E3E6EE;
   --wait-text: #C9CEDA;
@@ -173,7 +175,7 @@ ha-card {
 }
 
 /* A day strip, back to front: the schedule and timer tints, the grid, the waiting bar with a line per failed try and
-   the gas bar in the top half, the electric bar in the bottom half (the halves touch, centred), then today's veil
+   the gas bar in the top half, the electric bar in the bottom half, the temperature across both, then today's veil
    over the rest of the day and the now line. The card's strip is 32 px with 13 px halves; the history's sets its own. */
 .strip {
   --lane: 13px;
@@ -224,6 +226,29 @@ ha-card {
 }
 .electric {
   background: var(--elec);
+}
+/* Inset the path by half its stroke so its outer edges touch the strip without clipping the line. */
+.temperature-line {
+  --stroke: 1.75px;
+  position: absolute;
+  top: calc(var(--stroke) / 2);
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--stroke));
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--temperature);
+  stroke-width: var(--stroke);
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px var(--track));
+}
+.swatch.temperature {
+  height: 2px;
+  background: var(--temperature);
+}
+.point-temperature {
+  color: var(--temperature);
 }
 .veil {
   background: var(--veil);

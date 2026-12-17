@@ -7,7 +7,15 @@
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
 import { EPISODES_SHOWN, EPISODES_SHOWN_NARROW } from '../shedding-details.js';
-import { CHEVRON_RIGHT, WAITING_SWATCH, outcomeLabel, pointSlot, strip, svg } from './shedding-overview.js';
+import {
+  CHEVRON_RIGHT,
+  WAITING_SWATCH,
+  outcomeLabel,
+  pointSlot,
+  strip,
+  svg,
+  temperatureKey,
+} from './shedding-overview.js';
 
 const CHEVRON_LEFT = 'M15 6l-6 6l6 6';
 const CHEVRON_DOWN = 'M6 9l6 6l6-6';
@@ -143,7 +151,7 @@ function optionGroups(options) {
     );
 }
 
-const windowSelect = (menu, open) => html`
+const windowSelect = (menu, open, temperature) => html`
   <div class="window-select">
     <span class="show-label">Show</span>
     <div class="select" data-select>
@@ -162,16 +170,27 @@ const windowSelect = (menu, open) => html`
           </div>`
       }
     </div>
+    <div class="temperature-select" role="group" aria-label="Temperature">
+      <span class="show-label">Temperature</span>
+      <div class="temperature-options">
+        ${['Top', 'Bottom', 'None'].map((label) => {
+          const key = label.toLowerCase();
+          return html`<button type="button" class="preset" data-temperature="${key}" data-key="temperature-${key}"
+                     aria-pressed="${temperature === key ? 'true' : 'false'}">${label}</button>`;
+        })}
+      </div>
+    </div>
   </div>`;
 
 // The waiting key's words are one flex item, so its narrow-only part joins them without the keys' gap.
-const LEGEND = html`
+const legend = (days) => html`
   <div class="legend">
     <span class="key"><span class="swatch schedule"></span>Schedule</span>
     <span class="key"><span class="swatch timer"></span>Timer</span>
     <span class="key"><span class="swatch gas"></span>Gas</span>
     <span class="key"><span class="swatch electric"></span>Electric</span>
     <span class="key">${WAITING_SWATCH}<span>Waiting for gas<span class="legend-more"> · a mark per failed try</span></span></span>
+    ${temperatureKey(days)}
   </div>`;
 
 // One day: its name and its figures for the zoom window on a line above the strip, all one image to screen readers, and
@@ -245,14 +264,14 @@ const zoomBar = ({ zoom, mini }) => html`
     </div>
   </div>`;
 
-const byDay = (view, menuOpen) => html`
+const byDay = (view, menuOpen, temperature) => html`
   <section class="by-day${view.scrolling ? ' scrolling' : ''}" aria-labelledby="by-day-title">
     <div class="section-head">
       <h3 class="section-title" id="by-day-title">By day</h3>
       <div class="summary-sentence">${view.summary}</div>
     </div>
-    ${windowSelect(view.menu, menuOpen)}
-    ${LEGEND}
+    ${windowSelect(view.menu, menuOpen, temperature)}
+    ${legend(view.days)}
     <div class="plot">
       ${timeAxis(view.axis)}
       ${dayList(view)}
@@ -313,11 +332,11 @@ const episodeList = (view, showAll) => {
 
 // With history but no load shedding the graph stays (schedules and heating are still worth seeing); the totals and the
 // list go, and the empty state says why.
-export function detailsContent({ state, view, showAll, menuOpen }) {
+export function detailsContent({ state, view, showAll, menuOpen, temperature }) {
   if (state !== 'ready') return html`<p class="window-message" role="status">${DETAILS_MESSAGES[state]}</p>`;
   return html`
     ${view.notice && notice(view.notice)}
     ${view.empty ? emptyState(view.empty) : view.tiles.length > 0 && tiles(view.tiles)}
-    ${view.days.length > 0 && byDay(view, menuOpen)}
+    ${view.days.length > 0 && byDay(view, menuOpen, temperature)}
     ${!view.empty && episodeList(view, showAll)}`;
 }
