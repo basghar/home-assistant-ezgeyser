@@ -3,7 +3,7 @@ import { devicePage } from './device-page.js';
 import { FIELDS, OPTIONAL } from './entities.js';
 import { loadSheddingView } from './load-shedding.js';
 import { celsius, numeric } from './states.js';
-import { SHEDDING, badgeText, connectivity, issuesLabel, problems } from './status.js';
+import { SHEDDING, STATUS_KEYS, badgeText, connectivity, issuesLabel, problems } from './status.js';
 import { tankColors } from './tank-colors.js';
 
 // A faulted sensor's reading, and a source code the sensor cannot name, are expected to be unknown.
@@ -147,8 +147,8 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
           : warning
             ? 'warning'
             : 'check',
-      // While load shedding, the badge opens its details window.
-      action: listed && Boolean(shed),
+      // The badge opens the last day's history of the entities it reads, whenever one of them exists.
+      action: STATUS_KEYS.some((key) => states[key]),
     },
     shed,
     lastShed,

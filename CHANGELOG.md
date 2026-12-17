@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.7 (2026-12-18)
+
+- Card: the badge opens the **History** page for the last day of everything it reports on: gas load shedding, both
+  sensor checks, the Wi-Fi level, the cloud link and the device clock. During load shedding the chip's word still
+  opens the load shedding details.
+
 ## 0.8.6 (2026-12-18)
 
 - The gas load shedding card now shows the bottom tank temperature over each day's heating and waiting bars.

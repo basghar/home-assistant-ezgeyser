@@ -21,6 +21,10 @@ export function connectivity(shown) {
 // striped tank half and the dash already say it is a fault. Screen readers hear the full name.
 export const SHEDDING = 'Gas load shedding';
 
+// The entities the badge reads, which it opens in Home Assistant's History for the last day.
+export const STATUS_KEYS = ['load_shedding', 'top_ok', 'bottom_ok', 'wifi', 'cloud', 'clock'];
+export const STATUS_HOURS = 24;
+
 export function problems(shown, link, shedding = false) {
   const fault = (key) => shown[`${key}_ok`]?.state === 'off';
   return [

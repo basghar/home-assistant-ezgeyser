@@ -136,11 +136,11 @@ The other [options](#overview-card-options) are optional.
   opened page shows dashes.
 - **Check entities:** the card cannot find the geyser's entities. A missing or disabled entity just hides its item.
 
-**Select** the next event for its details window, and the badge or the chip's word during load shedding for the
-retry time, what heats meanwhile, and the totals. The flame or the bolt opens the last six hours of the flame sensors
-or the elements on the **History** page. Any other reading, tank half, pill or footer item opens that entity's details
-and history. The box-and-gear button after the badge opens the geyser's own web page in a new tab; your browser must be
-on the geyser's network to reach it.
+**Select** the next event for its details window, and the chip's word during load shedding for the retry time, what
+heats meanwhile, and the totals. On the **History** page, the badge opens the last day of every entity it reads, and
+the flame or the bolt the last six hours of the flame sensors or the elements. Any other reading, tank half, pill or
+footer item opens that entity's details and history. The box-and-gear button after the badge opens the geyser's own
+web page in a new tab; your browser must be on the geyser's network to reach it.
 
 Cards fit their column in Sections and Masonry views. Cards side by side stay the same height: text never shrinks,
 so a narrow card leaves out words and stacks its readings, as the Android app does.

@@ -458,7 +458,7 @@ test('the heat-source rows can be turned off for a single-source geyser', () => 
 test('sensor faults stay faults and mask invalid numerical readings', () => {
   const t = setup();
   const html = t.update({ top_ok: 'off', top: 'unknown' });
-  assert.match(html, /aria-label="Top sensor fault".*<span>Top sensor<\/span>/);
+  assert.match(html, /aria-label="Top sensor fault\. Open status history".*<span>Top sensor<\/span>/);
   assert.doesNotMatch(html, /Status unknown/);
   assert.match(html, /half entity-button fault/);
   assert.match(html, /fault-text">—/);
@@ -618,7 +618,7 @@ test('the mode pill: the word, a divider, then flame and bolt, allowed or not, w
 test('an unknown mode reads Mode | Unknown in muted text, with no glyph and no issue', () => {
   const t = setup();
   const pill = (html) => html.match(/<button class="mode [^]*?<\/button>/)?.[0];
-  const badge = (html) => html.match(/<div class="badge [^]*?<\/div>/)[0];
+  const badge = (html) => html.match(/<button class="badge [^]*?<\/button>/)[0];
   const known = t.html();
   t.card._hass.states[t.card._ids.source].attributes.source_code = 3;
   let html = t.update({ source: 'unknown' });
@@ -954,15 +954,52 @@ test('both history buttons request exactly the last six hours ending at click ti
   }
 });
 
+test('the badge opens History for the last day of every entity it reads, registry-resolved', () => {
+  const t = setup();
+  const keys = ['load_shedding', 'top_ok', 'bottom_ok', 'wifi', 'cloud', 'clock'];
+  for (const key of keys) {
+    t.card._ids[key] = `binary_sensor.renamed_${key}`;
+    t.card._hass.states[t.card._ids[key]] = { state: 'unavailable', attributes: {} };
+  }
+  const before = Date.now();
+  t.card.card.click({ target: { closest: (selector) => (selector === '[data-action="status-history"]' ? {} : null) } });
+  const after = Date.now();
+  const url = new URL(t.navigation.entries.at(-1)[2], 'http://homeassistant.local');
+  assert.equal(url.pathname, '/history');
+  assert.equal(url.searchParams.get('entity_id'), keys.map((key) => t.card._ids[key]).join(','));
+  const start = Date.parse(url.searchParams.get('start_date'));
+  const end = Date.parse(url.searchParams.get('end_date'));
+  assert.ok(end >= before && end <= after);
+  assert.equal(end - start, 24 * 60 * 60 * 1000);
+  assert.equal(t.navigation.events.at(-1).type, 'location-changed');
+  assert.equal(t.card.event, undefined);
+});
+
+test('the badge opens the entities that exist, and is no button while none does', () => {
+  const t = setup();
+  for (const key of ['load_shedding', 'top_ok', 'wifi', 'cloud', 'clock']) delete t.card._hass.states[t.card._ids[key]];
+  t.card._signature = null;
+  t.card._render();
+  assert.match(t.html(), /<button class="badge[^"]*" data-action="status-history"/);
+  t.card._openHistory(['load_shedding', 'top_ok', 'bottom_ok'], 24);
+  const url = new URL(t.navigation.entries.at(-1)[2], 'http://homeassistant.local');
+  assert.equal(url.searchParams.get('entity_id'), t.card._ids.bottom_ok);
+  delete t.card._hass.states[t.card._ids.bottom_ok];
+  t.card._signature = null;
+  t.card._render();
+  assert.match(t.html(), /<div class="badge [^"]*" role="img"/);
+  assert.doesNotMatch(t.html(), /status-history/);
+});
+
 test('the badge covers sensors and connectivity: All OK, one problem named, several counted and all listed', () => {
   const t = setup();
   assert.match(
     t.html(),
-    /<div class="badge " role="img" aria-label="All OK" title="All OK">.*M5 12l5 5L20 7.*<span>All OK<\/span>/,
+    /<button class="badge entity-button" data-action="status-history" aria-label="All OK\. Open status history" title="All OK">.*M5 12l5 5L20 7.*<span>All OK<\/span>/,
   );
   assert.match(
     t.update({ wifi: 'very_weak' }),
-    /class="badge warning" role="img" aria-label="Weak Wi-Fi".*<span>Weak Wi-Fi<\/span>/,
+    /class="badge warning entity-button" data-action="status-history" aria-label="Weak Wi-Fi\. Open status history".*<span>Weak Wi-Fi<\/span>/,
   );
   // Weak still works for a geyser's little traffic: no issue.
   assert.match(t.update({ wifi: 'weak' }), /<span>All OK<\/span>/);
@@ -971,11 +1008,11 @@ test('the badge covers sensors and connectivity: All OK, one problem named, seve
   // Screen readers hear the issues as one sentence; the tooltip lists them, a line each.
   assert.match(
     html,
-    /aria-label="3 issues: top sensor fault, weak Wi-Fi, cloud offline\." title="Top sensor fault\nWeak Wi-Fi\nCloud offline">.*<span>3 issues<\/span>/,
+    /aria-label="3 issues: top sensor fault, weak Wi-Fi, cloud offline\. Open status history" title="Top sensor fault\nWeak Wi-Fi\nCloud offline">.*<span>3 issues<\/span>/,
   );
   assert.match(
     t.update({ bottom_ok: 'off', bottom: 'unknown', clock: 'on' }),
-    /aria-label="5 issues: top sensor fault, bottom sensor fault, weak Wi-Fi, cloud offline, clock off\."/,
+    /aria-label="5 issues: top sensor fault, bottom sensor fault, weak Wi-Fi, cloud offline, clock off\. Open status history"/,
   );
   // Unknown connectivity is no issue.
   assert.match(setup().update({ wifi: 'unknown', cloud: 'unavailable', clock: 'unknown' }), /<span>All OK<\/span>/);
@@ -1291,7 +1328,7 @@ test('the rightmost action is the selected device root page, separate from Home 
   );
   // No info button: the main reading itself opens its details.
   assert.doesNotMatch(t.html(), /Open main temperature details/);
-  assert.match(t.html(), /<\/div>\s*<a class="details-button device-page-button"[^>]*>[\s\S]*?<\/a>\s*<\/div>/);
+  assert.match(t.html(), /<\/button>\s*<a class="details-button device-page-button"[^>]*>[\s\S]*?<\/a>\s*<\/div>/);
   t.card.card.click({
     target: {
       closest: (selector) =>
@@ -1461,7 +1498,7 @@ test('load shedding with nothing heating (A, C, G): the badge names it and the a
   const html = t.html();
   assert.equal(
     badgeOf(html).replace(/<svg[^]*<\/svg>/, ''),
-    '<button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="Gas load shedding. Retrying in 7 minutes, at 7:42 PM." title="Gas load shedding · retry 7:42 PM (in 7 min)"><span>Load shedding</span></button>',
+    '<button class="badge warning entity-button" data-action="status-history" aria-label="Gas load shedding. Retrying in 7 minutes, at 7:42 PM. Open status history" title="Gas load shedding · retry 7:42 PM (in 7 min)"><span>Load shedding</span></button>',
   );
   // The badge's icon is the flame struck through.
   assert.match(badgeOf(html), /<path d="M12 10\.941c[^"]*M4 4l16 16"\/>/);
@@ -1487,7 +1524,7 @@ test('load shedding with nothing heating (A, C, G): the badge names it and the a
   atTime(NOW, () => t.update({ gas_retry: '2026-12-05T19:45:30+00:00' }));
   assert.match(t.html(), /retrying in 10 minutes\.[^]*<span>10 min<\/span>/);
   atTime(NOW, () => t.update({ gas_retry: '2026-12-05T19:36:00+00:00' }));
-  assert.match(t.html(), /aria-label="Gas load shedding\. Retrying in 1 minute, at 7:36 PM\."/);
+  assert.match(t.html(), /aria-label="Gas load shedding\. Retrying in 1 minute, at 7:36 PM\. Open status history"/);
   assert.match(t.html(), /aria-label="Not heating\. Gas unavailable, retrying in 1 minute\."/);
   // The countdown follows the clock, with no change of state.
   atTime(NOW, () => t.update({ gas_retry: RETRY }));
@@ -1528,7 +1565,7 @@ test('load shedding among other issues (H) is counted and listed first; unreacha
   let html = t.html();
   assert.match(
     badgeOf(html),
-    /^<button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog" aria-label="3 issues: gas load shedding, top sensor fault, weak Wi-Fi\." title="Gas load shedding \(retry 7:42 PM\)\nTop sensor fault\nWeak Wi-Fi">/,
+    /^<button class="badge warning entity-button" data-action="status-history" aria-label="3 issues: gas load shedding, top sensor fault, weak Wi-Fi\. Open status history" title="Gas load shedding \(retry 7:42 PM\)\nTop sensor fault\nWeak Wi-Fi">/,
   );
   assert.match(badgeOf(html), /M12 3L2 21h20L12 3Z[^]*<span>3 issues<\/span>/);
   // The chip keeps the countdown, so the time survives the badge.
@@ -1538,7 +1575,7 @@ test('load shedding among other issues (H) is counted and listed first; unreacha
   html = atTime(NOW, () => j.update({ top: 'unavailable' }));
   assert.match(
     badgeOf(html),
-    /^<div class="badge warning" role="img" aria-label="Unreachable\. Last known: gas load shedding\." title="Unreachable">/,
+    /^<button class="badge warning entity-button" data-action="status-history" aria-label="Unreachable\. Last known: gas load shedding\. Open status history" title="Unreachable">/,
   );
   assert.match(
     html,
@@ -1563,7 +1600,7 @@ test('missing load-shedding entities just hide what they show', () => {
   for (const key of ['shedding_time']) delete u.card._hass.states[u.card._ids[key]];
   u.card._signature = null;
   atTime(NOW, () => u.card._render());
-  assert.match(badgeOf(u.html()), /aria-label="Gas load shedding\." title="Gas load shedding"/);
+  assert.match(badgeOf(u.html()), /aria-label="Gas load shedding\. Open status history" title="Gas load shedding"/);
   assert.match(
     chipOf(u.html()),
     /^<div class="heat-status tint-shed" role="group" aria-label="Not heating\. Gas unavailable\.">/,
@@ -1641,7 +1678,7 @@ test('the card shows Retrying only for a retry it saw, for up to 10 s, and annou
   let html = atTime(NOW + 1500, () => t.update({ load_shedding: 'off', gas_retry: 'unknown' }));
   assert.match(
     badgeOf(html),
-    /aria-label="Gas load shedding\. Retrying gas ignition\." title="Gas load shedding · retrying"><svg[^]*<span>Load shedding<\/span>/,
+    /aria-label="Gas load shedding\. Retrying gas ignition\. Open status history" title="Gas load shedding · retrying"><svg[^]*<span>Load shedding<\/span>/,
   );
   assert.match(
     chipOf(html),

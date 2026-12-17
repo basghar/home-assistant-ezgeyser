@@ -15,13 +15,13 @@ function devicePageLink({ page, enabled }) {
     </a>`;
 }
 
-// The badge; while gas load shedding, a button that opens its details window.
+// The badge: a button that opens the last day's history of the entities it reads, or a plain status while none exists.
 function badge({ text, label, tip, warning, icon: name, action }) {
   const content = html`${icon(name)}<span>${text}</span>`;
   return action
     ? html`
-        <button class="badge warning entity-button" data-action="load-shedding" aria-haspopup="dialog"
-                aria-label="${label}" title="${tip}">${content}</button>`
+        <button class="badge${warning ? ' warning' : ''} entity-button" data-action="status-history"
+                aria-label="${label.replace(/\.$/, '')}. Open status history" title="${tip}">${content}</button>`
     : html`<div class="badge ${warning ? 'warning' : ''}" role="img" aria-label="${label}" title="${tip}">${content}</div>`;
 }
 

@@ -21,6 +21,7 @@ import { html, raw } from './card/html.js';
 import { FIT_NONE, fitClasses, fitLayout, measureCard, measureSample } from './card/layout-fit.js';
 import { NOT_TRACKED, nextChange, retryMinutes, trackRetry } from './card/load-shedding.js';
 import { scheduleView } from './card/schedule.js';
+import { STATUS_HOURS, STATUS_KEYS } from './card/status.js';
 import { STYLE } from './card/styles.js';
 import { cardBody } from './card/templates/card.js';
 import { details, sheddingDetails } from './card/templates/details.js';
@@ -300,6 +301,7 @@ export class EzGeyserCard extends HTMLElement {
   _onCardClick(e) {
     // Native links keep browser keyboard, context-menu and long-press behavior, separate from HA details.
     if (e.target.closest('[data-action="device-page"]')) return;
+    if (e.target.closest('[data-action="status-history"]')) return this._openHistory(STATUS_KEYS, STATUS_HOURS);
     if (e.target.closest('[data-action="schedule"]')) return this._openDetails('schedule');
     if (e.target.closest('[data-action="load-shedding"]')) return this._openDetails('load-shedding');
     if (e.target.closest('[data-action="flame-history"]')) return this._openHeatHistory('gas');
@@ -346,11 +348,16 @@ export class EzGeyserCard extends HTMLElement {
         : this._config?.element_count === 1
           ? ['element_1']
           : ['element_1', 'element_2'];
+    this._openHistory(keys, 6);
+  }
+
+  // Opens Home Assistant's History page for the entities behind `keys`, over the last `hours`.
+  _openHistory(keys, hours) {
     // Use registry-resolved IDs so renamed entities still open the selected geyser's history.
     const ids = keys.map((key) => this._ids?.[key]).filter((entity) => entity && this._hass?.states[entity]);
     if (!ids.length) return;
     const end = new Date();
-    const start = new Date(end.getTime() - 6 * 60 * 60 * 1000);
+    const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
     const query = new URLSearchParams({
       entity_id: ids.join(','),
       start_date: start.toISOString(),
