@@ -321,9 +321,28 @@ local API, which Home Assistant installs with it. The library also has controls,
 
 ### Smoothed temperatures
 
+Choose **Settings > Devices & services > ezGeyser Direct > Configure > Temperature filtering** for each geyser.
+Changes take effect on its next successful poll and start fresh temperature histories. Wi-Fi, raw temperature
+sensors and load-shedding tracking are independent of this choice.
+
+| Mode | Top and bottom temperatures |
+|---|---|
+| Off | Show each valid reading directly. |
+| Standard (default) | Apply the existing median, average and deadband. |
+| Enhanced | Check abrupt jumps of at least 2 °C for five readings before normal smoothing. |
+| Aggressive | Check jumps of at least 1.5 °C for eight readings before normal smoothing. |
+
+Enhanced and Aggressive compare each sensor with its previous 30 seconds of accepted readings after five samples.
+They also account for normal variation using the median absolute deviation. A suspected spike or dip holds the last
+displayed temperature until it clears or persists. At one poll per second a sustained jump can take four or seven
+extra seconds to confirm. A longer burst can still pass. A fault shows unknown immediately, with private history
+retained for up to three seconds since the last accepted reading. Use the raw sensors to investigate interference.
+
+#### Standard smoothing
+
 The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C, so
 unsmoothed they change almost every second and store about 2,600 history rows an hour each. The top and bottom
-temperatures are therefore smoothed by pyezgeyser: a median of the last 5 readings drops one-off jumps, a 10-second
+temperatures use pyezgeyser by default. In Standard mode, a median of the last 5 readings drops one-off jumps, a 10-second
 average removes the scatter, and the shown value changes only once that average moves 0.2 °C. That brings each sensor
 down to about 5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
 

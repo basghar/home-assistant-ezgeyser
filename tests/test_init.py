@@ -736,3 +736,70 @@ async def test_load_shedding_totals_continue_from_their_restored_values(
 
     assert hass.states.get("sensor.kitchen_gas_failed_ignitions").state == "5"
     assert hass.states.get("sensor.kitchen_gas_load_shedding_time").state == "45.5"
+
+
+@pytest.mark.parametrize(("mode", "confirm"), [("off", 1), ("standard", 3), ("enhanced", 5), ("aggressive", 8)])
+async def test_temperature_options_apply_on_next_poll_and_confirm_repeated_values(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    geyser: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+    confirm: int,
+) -> None:
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    key = next(iter(result["data_schema"].schema))
+    assert str(key) == "temperature_filter"
+    assert key.default() == "standard"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {str(key): mode})
+    assert result["type"] == "create_entry"
+    assert entry.options["temperature_filter"] == mode
+    assert entry.runtime_data is coordinator
+    for _ in range(10):
+        await _poll(hass, geyser, freezer, 43.1)
+    for _ in range(confirm - 1):
+        await _poll(hass, geyser, freezer, 53.1)
+        assert hass.states.get("sensor.kitchen_temperature_top").state == "43.1"
+        assert coordinator.data.top == 53.1
+    await _poll(hass, geyser, freezer, 53.1)
+    top = float(hass.states.get("sensor.kitchen_temperature_top").state)
+    assert top == 53.1 if mode == "off" else 43.1 < top < 53.1
+    assert hass.states.get("sensor.kitchen_temperature_bottom").state == "40.7"
+    assert coordinator.wifi_rssi == -65
+    reopened = await hass.config_entries.options.async_init(entry.entry_id)
+    assert next(iter(reopened["data_schema"].schema)).default() == mode
+
+
+async def test_enhanced_keeps_raw_spike_and_reports_fault_without_resetting_history(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={"temperature_filter": "enhanced"})
+    er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{MAC}_temperature_bottom_raw",
+        config_entry=entry,
+        suggested_object_id="kitchen_temperature_bottom_raw",
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for _ in range(10):
+        await _tick(hass, freezer)
+    _answer(geyser, _status(bottomOk=0))
+    await _tick(hass, freezer)
+    bottom = "sensor.kitchen_temperature_bottom"
+    assert hass.states.get(bottom).state == STATE_UNKNOWN
+    assert hass.states.get(bottom + "_raw").state == STATE_UNKNOWN
+    assert hass.states.get("binary_sensor.kitchen_temperature_bottom_ok").state == STATE_OFF
+    _answer(geyser, _status(bottom=77.7))
+    for _ in range(4):
+        await _tick(hass, freezer)
+        assert hass.states.get(bottom).state == "40.7"
+        assert hass.states.get(bottom + "_raw").state == "77.7"
+        assert hass.states.get("binary_sensor.kitchen_temperature_bottom_ok").state == STATE_ON
+    _answer(geyser)
+    await _tick(hass, freezer)
+    assert hass.states.get(bottom).state == "40.7"

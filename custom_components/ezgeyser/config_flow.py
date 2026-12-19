@@ -12,14 +12,24 @@ import probatio
 from pyezgeyser import FoundGeyser, GeyserError, GeyserResponseError, Identity
 from pyezgeyser.guard import lan_host
 
-from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .api import async_get_client
-from .const import CONF_HOSTNAME, CONF_MODEL, DEFAULT_NAME, DOMAIN
+from .const import (
+    CONF_HOSTNAME,
+    CONF_MODEL,
+    CONF_TEMPERATURE_FILTER,
+    DEFAULT_NAME,
+    DEFAULT_TEMPERATURE_FILTER,
+    DOMAIN,
+    TEMPERATURE_FILTERS,
+)
 from .discovery import async_scan
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +41,12 @@ _MAC_IN_NAME = re.compile(r"ezgeyser-([0-9a-f]{12})(?:\.|$)", re.IGNORECASE)
 
 class EzGeyserConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @override
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return EzGeyserOptionsFlow()
 
     def __init__(self) -> None:
         self._host = ""
@@ -203,3 +219,22 @@ class EzGeyserConfigFlow(ConfigFlow, domain=DOMAIN):
 def _mac_in_name(name: str) -> str | None:
     found = _MAC_IN_NAME.match(name)
     return format_mac(found[1]) if found else None
+
+
+class EzGeyserOptionsFlow(OptionsFlow):
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(title="", data={**options, **user_input})
+        current = options.get(CONF_TEMPERATURE_FILTER, DEFAULT_TEMPERATURE_FILTER)
+        selector = SelectSelector(
+            SelectSelectorConfig(
+                options=list(TEMPERATURE_FILTERS),
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_TEMPERATURE_FILTER,
+            )
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema({probatio.Required(CONF_TEMPERATURE_FILTER, default=current): selector}),
+        )

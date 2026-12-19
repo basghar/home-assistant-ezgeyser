@@ -1,4 +1,4 @@
-"""The client glue: pyezgeyser's client, read-only and limited to four reads, on Home Assistant's session and limiter."""
+"""The pyezgeyser client, limited to four reads, on Home Assistant's session and limiter."""
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch

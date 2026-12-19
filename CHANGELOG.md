@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.0 (2026-12-20)
+
+- Choose Off, Standard, Enhanced or Aggressive temperature filtering per geyser in Configure. Standard remains the
+  default. Enhanced and Aggressive use pyezgeyser 0.3.0 to check sudden temperature changes before smoothing.
+- Temperature entities now update when filtering advances across identical device responses.
+
 ## 0.9.0 (2026-12-19)
 
 - The geyser is now read through [pyezgeyser](https://github.com/basghar/pyezgeyser), a library for its local API, which

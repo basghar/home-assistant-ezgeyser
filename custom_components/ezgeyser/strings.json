@@ -63,6 +63,27 @@
       "reconfigure_successful": "The address has been changed."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tank temperatures",
+        "description": "Standard smooths ordinary noise. Enhanced also checks sudden jumps for 5 readings. Aggressive checks smaller jumps for 8 readings. Off shows raw temperatures. Raw sensors and Wi-Fi stay unchanged.",
+        "data": {
+          "temperature_filter": "Temperature filtering"
+        }
+      }
+    }
+  },
+  "selector": {
+    "temperature_filter": {
+      "options": {
+        "off": "Off",
+        "standard": "Standard",
+        "enhanced": "Enhanced",
+        "aggressive": "Aggressive"
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "temperature_top": {

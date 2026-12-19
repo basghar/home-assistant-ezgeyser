@@ -5,7 +5,17 @@ import logging
 import time
 from typing import override
 
-from pyezgeyser import GeyserError, GeyserSmoother, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
+from pyezgeyser import (
+    GeyserError,
+    GeyserSmoother,
+    Identity,
+    LoadSheddingTracker,
+    NextEvent,
+    QuickStatus,
+    RssiFilter,
+    Schedule,
+    Smoothing,
+)
 from pyezgeyser.clock import clock_off
 from pyezgeyser.const import DATA_PATH
 from pyezgeyser.parsing import parse_identity, parse_preset_timer
@@ -20,9 +30,12 @@ from homeassistant.util.dt import now as local_now, utcnow
 from .api import async_get_client
 from .const import (
     BACKOFF_SECONDS,
+    CONF_TEMPERATURE_FILTER,
+    DEFAULT_TEMPERATURE_FILTER,
     DOMAIN,
     IDENTITY_CHECK_INTERVAL,
     POLL_INTERVAL,
+    TEMPERATURE_FILTERS,
     TOLERATED_FAILURES,
 )
 
@@ -61,9 +74,9 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         # `/data.presetTimer` from the last `/data` read, and whether no poll has used it yet.
         self._preset_timer: int | None = None
         self._preset_unused = False
-        # The smoothed tank temperatures the temperature sensors show, by sensor key, and the rounded Wi-Fi RSSI, from
-        # pyezgeyser's default smoothing; `data` keeps the raw readings.
-        self._smoother = GeyserSmoother()
+        # Temperature options apply on the next poll without resetting RSSI or load shedding.
+        self._smoother = GeyserSmoother(Smoothing(temperature=None, rssi=None))
+        self._rssi = RssiFilter()
         self.temperatures: dict[str, float | None] = dict.fromkeys(("temperature_top", "temperature_bottom"))
         self.wifi_rssi: int | None = None
         # Failed ignitions and the waits after them, counted from every reading.
@@ -104,11 +117,17 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
             next_event(self.schedules, status.device_clock, now, self.timer_end) if self.schedules is not None else None
         )
         at = time.monotonic()
+        mode = self.config_entry.options.get(CONF_TEMPERATURE_FILTER, DEFAULT_TEMPERATURE_FILTER)
+        temperature = TEMPERATURE_FILTERS[mode]
+        if self._smoother.smoothing.temperature != temperature:
+            self._smoother = GeyserSmoother(Smoothing(temperature=temperature, rssi=None))
         smoothed = self._smoother.quick_status(status, at)
-        self.wifi_rssi = smoothed.rssi
+        self.wifi_rssi = self._rssi.update(status.rssi, at)
         self.load_shedding.update_from(status, at, utcnow())
-        self.temperatures["temperature_top"] = smoothed.top_temperature
-        self.temperatures["temperature_bottom"] = smoothed.bottom_temperature
+        temperatures = {"temperature_top": smoothed.top_temperature, "temperature_bottom": smoothed.bottom_temperature}
+        # A steady raw status can still advance confirmation or the exponential average.
+        self.always_update = temperatures != self.temperatures
+        self.temperatures = temperatures
         self._failures = 0
         self.update_interval = POLL_INTERVAL
         return status
