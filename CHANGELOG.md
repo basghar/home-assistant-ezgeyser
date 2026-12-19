@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The geyser is now read through [pygeyser](https://github.com/basghar/pygeyser), a library for its local API.
+  Home Assistant downloads it with the update, so the first start after updating needs internet access. Entities,
+  attributes and cards are unchanged, and the integration still sends only the same four read-only requests.
+
 ## 0.8.7 (2026-12-18)
 
 - Card: the badge opens the **History** page for the last day of everything it reports on: gas load shedding, both

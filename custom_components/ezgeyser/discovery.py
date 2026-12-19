@@ -1,74 +1,47 @@
-"""The scan behind "leave the address empty": the Android app's strategy, on Home Assistant's own discovery.
+"""The scan behind "leave the address empty": pygeyser's scan, fed by Home Assistant's own discovery.
 
-Like the scan in the companion Android app: browse mDNS for `_http._tcp`, then probe the candidates **one at a
-time** (`/cloudStatus`, then `/data`), at most `MAX_PROBES` of them and for at most `SCAN_TIMEOUT_SECONDS` in all,
-skipping addresses and geysers already added and reporting each geyser once. Two additions: hosts that Home Assistant's
-DHCP watcher saw named `ezgeyser-*` are candidates too, and candidates whose name starts with `ezgeyser` are probed
-first, so a stranger's device is probed only when there is probe budget left.
+Like the scan in the companion Android app: the candidates are hosts that browsed as `_http._tcp` over mDNS, plus hosts
+that Home Assistant's DHCP watcher saw named `ezgeyser-*`. pygeyser's `scan` probes them **one at a time**
+(`/cloudStatus`, then `/data`), `ezgeyser`-named ones first, at most `MAX_PROBES` of them, skipping addresses and
+geysers already added and reporting each geyser once. The whole scan, browsing included, takes at most `SCAN_TIMEOUT`
+seconds.
 
 Nothing here sweeps a subnet: a device gets a request only if it advertised itself.
 """
 
 import asyncio
-from dataclasses import dataclass
-import logging
+
+from pygeyser import FoundGeyser
+from pygeyser.discovery import HTTP_SERVICE, MAX_PROBES, NAME_PREFIX, SCAN_TIMEOUT, scan
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import GeyserClient, GeyserError, Identity
-from .const import MAX_PROBES, SCAN_BROWSE_SECONDS, SCAN_TIMEOUT_SECONDS
-from .guard import lan_host
+from .api import READS, async_get_limiter
+from .const import SCAN_BROWSE_SECONDS
 
-_LOGGER = logging.getLogger(__name__)
-
-HTTP_SERVICE = "_http._tcp.local."
-NAME_PREFIX = "ezgeyser"
 _RESOLVE_TIMEOUT_MS = 1000
-
-
-@dataclass(frozen=True, slots=True)
-class FoundGeyser:
-    host: str
-    identity: Identity
 
 
 async def async_scan(hass: HomeAssistant, skip_hosts: set[str], skip_macs: set[str]) -> list[FoundGeyser]:
     """The geysers that answer and are not added yet, in the order they were found."""
-    found: list[FoundGeyser] = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SCAN_TIMEOUT
     try:
-        async with asyncio.timeout(SCAN_TIMEOUT_SECONDS):
-            await _probe_candidates(hass, skip_hosts, set(skip_macs), found)
+        async with asyncio.timeout_at(deadline):
+            candidates = [*_dhcp_candidates(hass), *await _mdns_candidates(hass)]
     except TimeoutError:
-        _LOGGER.debug("Scan stopped after %s s with %s geysers found", SCAN_TIMEOUT_SECONDS, len(found))
-    return found
-
-
-async def _probe_candidates(
-    hass: HomeAssistant, skip_hosts: set[str], seen: set[str], found: list[FoundGeyser]
-) -> None:
-    probes = 0
-    for host in await _candidates(hass):
-        if host in skip_hosts:
-            continue
-        if probes >= MAX_PROBES:
-            return
-        probes += 1
-        try:
-            identity = await GeyserClient(hass, host).probe()
-        except GeyserError:
-            continue
-        if identity.mac not in seen:
-            seen.add(identity.mac)
-            found.append(FoundGeyser(host, identity))
-
-
-async def _candidates(hass: HomeAssistant) -> list[str]:
-    """Local-network IPv4 hosts, `ezgeyser`-named ones first, each once, otherwise in the order they were seen."""
-    named_by_host: dict[str, bool] = {}
-    for name, address in [*_dhcp_candidates(hass), *await _mdns_candidates(hass)]:
-        if (host := lan_host(address)) is not None:
-            named_by_host[host] = named_by_host.get(host, False) or name.lower().startswith(NAME_PREFIX)
-    return sorted(named_by_host, key=lambda host: not named_by_host[host])
+        return []
+    return await scan(
+        candidates,
+        max_probes=MAX_PROBES,
+        timeout=max(deadline - loop.time(), 0.0),
+        skip_hosts=skip_hosts,
+        skip_macs=skip_macs,
+        session=async_get_clientsession(hass),
+        limiter=async_get_limiter(hass),
+        reads=READS,
+    )
 
 
 def _dhcp_candidates(hass: HomeAssistant) -> list[tuple[str, str]]:

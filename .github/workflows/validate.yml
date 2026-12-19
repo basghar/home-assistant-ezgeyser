@@ -31,7 +31,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - run: pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy
+      # The integration's requirements (pygeyser), from the manifest.
+      - run: >-
+          pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy
+          $(jq -r '.requirements[]' custom_components/ezgeyser/manifest.json)
       - run: ruff check . && ruff format --check .
       - run: mypy
       - run: pytest -q

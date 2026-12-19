@@ -9,7 +9,7 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/basghar/home-assistant-ezgeyser/issues",
-  "requirements": [],
+  "requirements": ["pygeyser==0.1.0"],
   "version": "0.8.7",
   "zeroconf": [{ "type": "_http._tcp.local.", "name": "ezgeyser*" }]
 }

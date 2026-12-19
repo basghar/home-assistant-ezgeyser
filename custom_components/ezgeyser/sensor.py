@@ -2,14 +2,16 @@
 
 The tank temperatures are smoothed (see `smoothing.py`); the raw readings are separate sensors, disabled by default.
 The gas load-shedding totals are kept across restarts and change only when a failure or a wait ends (see
-`load_shedding.py`).
+`pygeyser.load_shedding`).
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Final, override
+from typing import Any, override
+
+from pygeyser import HeatingMode, LoadSheddingTracker, QuickStatus, WifiLevel
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -24,27 +26,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .api import QuickStatus
 from .coordinator import EzGeyserConfigEntry, EzGeyserCoordinator
 from .entity import EzGeyserEntity
-from .load_shedding import LoadSheddingTracker
 
 PARALLEL_UPDATES = 0
 
 # `source` codes, read from the geyser's firmware as in the Android app: hybrid runs gas and electric together. Any
 # other code shows as unknown, with the raw code in the `source_code` attribute.
 SOURCE_CODES: dict[int, str] = {1: "gas", 2: "electric", 3: "hybrid"}
-# A schedule's source and switch-over as the one choice they are, the Android app's heating modes. With switch-over, gas
-# moves to electric while ignition fails and electric to gas during a power cut; hybrid already runs both, so the
-# firmware ignores its switch-over. An unlisted switch-over reads as off, the firmware's default.
-HEATING_MODES: dict[tuple[str, bool], str] = {
-    ("gas", False): "gas_only",
-    ("gas", True): "gas_backup",
-    ("electric", False): "electric_only",
-    ("electric", True): "electric_backup",
-    ("hybrid", False): "hybrid",
-    ("hybrid", True): "hybrid",
-}
 
 NEXT_EVENT_ATTRIBUTES = (
     "target_temperature",
@@ -59,36 +48,28 @@ NEXT_EVENT_ATTRIBUTES = (
 # The schedule's weekday flags, Sunday first: the order the Android app assumes, not yet verified on a device.
 WEEKDAYS = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
 SOURCE_OPTIONS = ["gas", "electric", "hybrid", "unknown"]
+# The Android app's bands (see `wifi_level`). Very weak is the only level the card warns about: a geyser sends so
+# little that weak still works.
 WIFI_LEVELS = ["excellent", "good", "fair", "weak", "very_weak"]
-# dBm; the weakest reading of each level, as in the Android app. Anything below `WIFI_WEAK` is very weak, the only level
-# the card warns about: a geyser sends so little that weak still works.
-WIFI_EXCELLENT: Final = -50
-WIFI_GOOD: Final = -60
-WIFI_FAIR: Final = -70
-WIFI_WEAK: Final = -80
 
 
 def heating_mode(source_code: int | None, switch_over: bool | None) -> str | None:
-    """The heating mode a configured source and switch-over select; None for a missing or unknown source code.
+    """The heating mode a configured source and switch-over select, the Android app's heating modes; None for a missing
+    or unknown source code.
 
+    With switch-over, gas moves to electric while ignition fails and electric to gas during a power cut; hybrid already
+    runs both, so the firmware ignores its switch-over. An unlisted switch-over reads as off, the firmware's default.
     Only for configured pairs, such as a schedule's: the live source is the one in use, which switch-over may have
     replaced, so the heating source sensor has no mode.
     """
-    source = SOURCE_CODES.get(source_code) if source_code is not None else None
-    return HEATING_MODES.get((source, switch_over is True)) if source else None
+    mode = HeatingMode.of(source_code, switch_over)
+    return None if mode is None else mode.value
 
 
 def wifi_level(rssi: int | None) -> str | None:
     """-50 dBm or more excellent, -51 to -60 good, -61 to -70 fair, -71 to -80 weak, -81 or less very weak."""
-    if rssi is None:
-        return None
-    if rssi >= WIFI_EXCELLENT:
-        return "excellent"
-    if rssi >= WIFI_GOOD:
-        return "good"
-    if rssi >= WIFI_FAIR:
-        return "fair"
-    return "weak" if rssi >= WIFI_WEAK else "very_weak"
+    level = WifiLevel.of(rssi)
+    return None if level is None else level.value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -119,12 +100,12 @@ SENSORS: tuple[EzGeyserSensorDescription, ...] = (
     # Every 1-second reading, unsmoothed. Disabled by default: enabled, each stores about 2,600 history rows an hour.
     _temperature(
         "temperature_top_raw",
-        lambda coordinator: coordinator.data.top if coordinator.data.top_ok else None,
+        lambda coordinator: coordinator.data.top_temperature,
         enabled=False,
     ),
     _temperature(
         "temperature_bottom_raw",
-        lambda coordinator: coordinator.data.bottom if coordinator.data.bottom_ok else None,
+        lambda coordinator: coordinator.data.bottom_temperature,
         enabled=False,
     ),
     _temperature("temperature_target", lambda coordinator: coordinator.data.target_temp),
@@ -133,8 +114,8 @@ SENSORS: tuple[EzGeyserSensorDescription, ...] = (
         translation_key="heating_source",
         device_class=SensorDeviceClass.ENUM,
         options=SOURCE_OPTIONS,
-        value_fn=lambda coordinator: SOURCE_CODES.get(coordinator.data.source, "unknown"),
-        attributes_fn=lambda status: {"source_code": status.source},
+        value_fn=lambda coordinator: SOURCE_CODES.get(coordinator.data.source_code, "unknown"),
+        attributes_fn=lambda status: {"source_code": status.source_code},
     ),
     # The level stores no raw RSSI attribute; the rounded dBm reading is separate and disabled by default.
     EzGeyserSensorDescription(
@@ -240,11 +221,12 @@ class NextEventSensor(EzGeyserEntity, SensorEntity):
         event = self.coordinator.next_event
         if event is None:
             return dict.fromkeys(NEXT_EVENT_ATTRIBUTES)
-        heating_off = event.target == 0 if event.target is not None else None
+        # Only a target of exactly 0 turns heating off here, as documented in the README.
+        heating_off = event.target_temp == 0 if event.target_temp is not None else None
         target = None
-        if event.target is not None and not heating_off:
+        if event.target_temp is not None and not heating_off:
             unit = self.hass.config.units.temperature_unit
-            target = round(TemperatureConverter.convert(event.target, UnitOfTemperature.CELSIUS, unit), 1)
+            target = round(TemperatureConverter.convert(event.target_temp, UnitOfTemperature.CELSIUS, unit), 1)
         source = None if event.source_code is None else SOURCE_CODES.get(event.source_code, "unknown")
         days = None if event.weekdays is None else [day for day, on in zip(WEEKDAYS, event.weekdays, strict=True) if on]
         return {

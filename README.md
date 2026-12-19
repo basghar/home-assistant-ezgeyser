@@ -304,6 +304,9 @@ input crossed a threshold. Never use a burner flag as proof that a flame is, or 
 
 ## How it works
 
+The integration reads the geyser through [pygeyser](https://github.com/basghar/pygeyser), a Python library for the same
+local API, which Home Assistant installs with it. The library also has controls, which this integration does not use.
+
 ### How it polls
 
 - Every geyser is read **once a second**, the same rate as the geyser's own web page. Only one request is in flight at
@@ -391,7 +394,7 @@ The geyser's local web interface has no password: any device on your network can
 that it cannot be turned against the geyser:
 
 - It sends only four read-only requests: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`.
-  A guard (`custom_components/ezgeyser/guard.py`) refuses any other path, any other method, any query string, and any
+  pygeyser's guard, limited to these four, refuses any other path, any other method, any query string, and any
   address outside your local network before a request is sent.
 - It has no switches, buttons, numbers or other controls, and no services that change anything.
 - It never asks for or stores the geyser's Wi-Fi settings.
@@ -423,7 +426,8 @@ that it cannot be turned against the geyser:
 The tests use `pytest-homeassistant-custom-component` 0.13.375 (Home Assistant 2026.10.4) on Python 3.14:
 
 ```sh
-python3.14 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy
+python3.14 -m venv .venv
+.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pygeyser==0.1.0
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
 ```
 

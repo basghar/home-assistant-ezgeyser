@@ -19,7 +19,5 @@ TOLERATED_FAILURES: Final = 2
 # `/quickStatus` carries no identity, so the MAC address in `/data` is checked again this often.
 IDENTITY_CHECK_INTERVAL: Final = timedelta(minutes=5)
 
-# The same limits as the scan in the companion Android app.
-SCAN_TIMEOUT_SECONDS: Final = 8
+# How long the scan browses mDNS, within the scan's whole budget (`pygeyser.discovery.SCAN_TIMEOUT`).
 SCAN_BROWSE_SECONDS: Final = 3
-MAX_PROBES: Final = 8

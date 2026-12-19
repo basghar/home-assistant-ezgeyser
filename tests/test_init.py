@@ -3,9 +3,9 @@ import json
 from typing import Any
 
 from custom_components.ezgeyser.const import DOMAIN
-from custom_components.ezgeyser.schedule import NextEvent
 from custom_components.ezgeyser.sensor import NEXT_EVENT_ATTRIBUTES, heating_mode, wifi_level
 from freezegun.api import FrozenDateTimeFactory
+from pygeyser import NextEvent
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -296,7 +296,7 @@ async def test_next_event_attributes_carry_the_schedule_settings(
     assert hass.states.get(entity_id).attributes["heating_off"] is None
 
     at = datetime(2026, 11, 12, 1, 0, tzinfo=UTC)
-    coordinator.next_event = NextEvent(at, 60.0, 1, False, (True, True, True, True, True, True, True))
+    coordinator.next_event = NextEvent(at=at, target_temp=60.0, source_code=1, switch_over=False, weekdays=(True,) * 7)
     coordinator.async_update_listeners()
     state = hass.states.get(entity_id)
     assert state.state == "2026-11-12T01:00:00+00:00"
@@ -312,7 +312,7 @@ async def test_next_event_attributes_carry_the_schedule_settings(
     }
 
     # A timer's end with the firmware's defaults: heating off, gas, no switch-over, no days.
-    coordinator.next_event = NextEvent(at, 0.0, 1, False, timer_end=True)
+    coordinator.next_event = NextEvent(at=at, target_temp=0.0, source_code=1, switch_over=False, timer_end=True)
     coordinator.async_update_listeners()
     attributes = hass.states.get(entity_id).attributes
     assert {key: attributes[key] for key in NEXT_EVENT_ATTRIBUTES} == {
@@ -326,7 +326,13 @@ async def test_next_event_attributes_carry_the_schedule_settings(
         "timer_end": True,
     }
 
-    coordinator.next_event = NextEvent(at, 0.0, 2, True, (False, True, False, False, False, False, True))
+    coordinator.next_event = NextEvent(
+        at=at,
+        target_temp=0.0,
+        source_code=2,
+        switch_over=True,
+        weekdays=(False, True, False, False, False, False, True),
+    )
     coordinator.async_update_listeners()
     attributes = hass.states.get(entity_id).attributes
     assert (attributes["target_temperature"], attributes["heating_off"]) == (None, True)
@@ -338,13 +344,13 @@ async def test_next_event_attributes_carry_the_schedule_settings(
     )
     assert attributes["repeat_days"] == ["monday", "saturday"]
 
-    coordinator.next_event = NextEvent(at, 60.0, 7, True)
+    coordinator.next_event = NextEvent(at=at, target_temp=60.0, source_code=7, switch_over=True)
     coordinator.async_update_listeners()
     attributes = hass.states.get(entity_id).attributes
     assert (attributes["heating_mode"], attributes["source"], attributes["source_code"]) == (None, "unknown", 7)
 
     hass.config.units = US_CUSTOMARY_SYSTEM
-    coordinator.next_event = NextEvent(at, 60.0)
+    coordinator.next_event = NextEvent(at=at, target_temp=60.0)
     coordinator.async_update_listeners()
     attributes = hass.states.get(entity_id).attributes
     assert (attributes["target_temperature"], attributes["source"], attributes["repeat_days"]) == (140.0, None, None)
@@ -636,6 +642,21 @@ async def test_a_new_timer_reads_data_again_and_a_timer_at_startup_needs_no_seco
         f"http://{HOST}/api/schedules",
     ]
     assert hass.states.get(NEXT_EVENT).state == _shown(timer.expiry)
+
+
+async def test_polling_sends_only_reads_through_a_read_only_client(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    timer = await _timer_setup(hass, entry, geyser, freezer)
+    timer.expiry = _device_now() + 30 * 60
+    sent: set[tuple[str, str]] = set()
+    # A new timer's `/data` read, and a minute of polls up to the next schedules read.
+    for _ in range(61):
+        await timer.poll(_data(timer.expiry))
+        sent |= {(method.upper(), url.path) for method, url, *_ in geyser.mock_calls}
+
+    assert sent == {("GET", "/quickStatus"), ("GET", "/data"), ("GET", "/api/schedules")}
+    assert entry.runtime_data.client.read_only
 
 
 LOAD_SHEDDING_ENTITY_IDS = (

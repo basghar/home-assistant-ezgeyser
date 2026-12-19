@@ -3,7 +3,13 @@
 from datetime import datetime, timedelta
 import logging
 import time
-from typing import Any, override
+from typing import override
+
+from pygeyser import GeyserError, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
+from pygeyser.clock import clock_off
+from pygeyser.const import DATA_PATH
+from pygeyser.parsing import parse_identity, parse_preset_timer
+from pygeyser.schedule import TIMER_TOLERANCE, estimated_timer_end, next_event, preset_end
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC
@@ -11,23 +17,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import now as local_now, utcnow
 
-from .api import GeyserClient, GeyserError, Identity, QuickStatus, parse_identity, parse_preset_timer
+from .api import async_get_client
 from .const import (
     BACKOFF_SECONDS,
     DOMAIN,
     IDENTITY_CHECK_INTERVAL,
     POLL_INTERVAL,
     TOLERATED_FAILURES,
-)
-from .load_shedding import LoadSheddingTracker
-from .schedule import (
-    TIMER_TOLERANCE,
-    NextEvent,
-    clock_off,
-    device_wall_clock,
-    next_event,
-    parse_schedules,
-    preset_end,
 )
 from .smoothing import TemperatureFilter, WifiRssiFilter
 
@@ -37,7 +33,7 @@ type EzGeyserConfigEntry = ConfigEntry[EzGeyserCoordinator]
 
 
 class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
-    """One per geyser. The shared limiter in `GeyserClient` keeps all of them to one request at a time."""
+    """One per geyser. The limiter its client shares (see `api.py`) keeps all of them to one request at a time."""
 
     config_entry: EzGeyserConfigEntry
     identity: Identity
@@ -51,12 +47,12 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
             update_interval=POLL_INTERVAL,
             always_update=False,
         )
-        self.client = GeyserClient(hass, entry.data[CONF_HOST])
+        self.client = async_get_client(hass, entry.data[CONF_HOST])
         self._failures = 0
         self._identity_due = utcnow()
         self._schedules_due = utcnow()
         # The last schedules read; a failed or unreadable read keeps them, as in the Android app.
-        self.schedules: list[dict[str, Any]] | None = None
+        self.schedules: tuple[Schedule, ...] | None = None
         self.next_event: NextEvent | None = None
         # Whether the device clock was off when the last answer arrived; None when the geyser sent no clock.
         self.clock_off: bool | None = None
@@ -97,23 +93,23 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         if utcnow() >= self._schedules_due:
             self._schedules_due = utcnow() + timedelta(minutes=1)
             try:
-                self.schedules = parse_schedules(await self.client.schedules())
+                self.schedules = await self.client.schedules()
             except GeyserError as error:
                 # A timeout or a garbled body is a struggling geyser, not an empty schedule (that reads as `[]`). The
                 # identity check, not this read, catches another device at the address.
                 _LOGGER.debug("Keeping the last schedules read: %s", error)
         await self._follow_timer(status)
         now = local_now()
-        self.clock_off = clock_off(status.clock, now)
+        self.clock_off = clock_off(status.device_clock, now)
         self.next_event = (
-            next_event(self.schedules, status.clock, now, self.timer_end) if self.schedules is not None else None
+            next_event(self.schedules, status.device_clock, now, self.timer_end) if self.schedules is not None else None
         )
         at = time.monotonic()
         self.wifi_rssi = self._rssi_filter.update(status.rssi, at)
-        self.load_shedding.update(status.gas, status.ls_min, at, utcnow())
+        self.load_shedding.update_from(status, at, utcnow())
         for key, reading in (
-            ("temperature_top", status.top if status.top_ok else None),
-            ("temperature_bottom", status.bottom if status.bottom_ok else None),
+            ("temperature_top", status.top_temperature),
+            ("temperature_bottom", status.bottom_temperature),
         ):
             self.temperatures[key] = self._filters[key].update(reading, at)
         self._failures = 0
@@ -129,11 +125,10 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         until the next identity check corrects it.
         """
         remaining = status.remaining or 0
-        device_now = device_wall_clock(status.clock)
+        estimate = estimated_timer_end(status.device_clock, remaining)
         if remaining <= 0:
             self.timer_end = None
-        elif device_now is not None:
-            estimate = device_now + timedelta(minutes=remaining)
+        elif estimate is not None:
             new = (
                 self.timer_end is None
                 or remaining > self._remaining
@@ -146,7 +141,7 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
                     _LOGGER.debug("Estimating the timer's end: %s", error)
                     self._preset_timer = None
             if new or self._preset_unused:
-                exact = preset_end(self._preset_timer, remaining, status.clock)
+                exact = preset_end(self._preset_timer, remaining, status.device_clock)
                 if exact is not None or new:
                     self.timer_end = exact or estimate
         self._remaining = remaining
@@ -154,7 +149,8 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
 
     async def _check_identity(self) -> None:
         """Make sure the geyser that was added is the one answering at its address, and note its timer's end."""
-        body = await self.client.data()
+        # One `/data` read for both: a `presetTimer` that cannot be read never costs the identity.
+        body = await self.client.get_json(DATA_PATH)
         identity = parse_identity(body)
         if identity.mac != self.config_entry.data[CONF_MAC]:
             # Not tolerated like a missed read: these readings would belong to another device.

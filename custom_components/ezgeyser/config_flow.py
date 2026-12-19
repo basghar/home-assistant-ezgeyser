@@ -9,6 +9,8 @@ import re
 from typing import Any, override
 
 import probatio
+from pygeyser import FoundGeyser, GeyserError, GeyserResponseError, Identity
+from pygeyser.guard import lan_host
 
 from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
@@ -16,10 +18,9 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .api import GeyserClient, GeyserError, Identity, NotAGeyser
+from .api import async_get_client
 from .const import CONF_HOSTNAME, CONF_MODEL, DEFAULT_NAME, DOMAIN
-from .discovery import FoundGeyser, async_scan
-from .guard import lan_host
+from .discovery import async_scan
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,8 +148,8 @@ class EzGeyserConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_probe(self, host: str) -> str | None:
         """Identify the geyser at `host`; return an error key if it is not one."""
         try:
-            self._identity = await GeyserClient(self.hass, host).probe()
-        except NotAGeyser as error:
+            self._identity = await async_get_client(self.hass, host).probe()
+        except GeyserResponseError as error:
             _LOGGER.debug("%s is not an ezGeyser: %s", host, error)
             return "not_ezgeyser"
         except GeyserError as error:
