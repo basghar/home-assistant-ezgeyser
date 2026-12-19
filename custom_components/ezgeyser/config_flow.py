@@ -9,8 +9,8 @@ import re
 from typing import Any, override
 
 import probatio
-from pygeyser import FoundGeyser, GeyserError, GeyserResponseError, Identity
-from pygeyser.guard import lan_host
+from pyezgeyser import FoundGeyser, GeyserError, GeyserResponseError, Identity
+from pyezgeyser.guard import lan_host
 
 from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME

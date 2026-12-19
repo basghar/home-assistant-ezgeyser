@@ -1,4 +1,4 @@
-"""How the integration reaches a geyser: a pygeyser client, read-only and limited to the four reads it needs.
+"""How the integration reaches a geyser: a pyezgeyser client, read-only and limited to the four reads it needs.
 
 Every client goes through Home Assistant's shared HTTP session and one lock shared by every geyser and every flow, so
 only one request is in flight at a time (see "How it polls" in the README). `.local` names are resolved over Home
@@ -9,8 +9,8 @@ import asyncio
 import socket
 from typing import Final
 
-from pygeyser import GeyserClient
-from pygeyser.const import CLOUD_STATUS_PATH, DATA_PATH, QUICK_STATUS_PATH, SCHEDULES_PATH
+from pyezgeyser import GeyserClient
+from pyezgeyser.const import CLOUD_STATUS_PATH, DATA_PATH, QUICK_STATUS_PATH, SCHEDULES_PATH
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -48,7 +48,7 @@ def async_get_client(hass: HomeAssistant, host: str) -> GeyserClient:
 
 
 async def _async_resolve(hass: HomeAssistant, name: str) -> list[str]:
-    """The addresses of a `.local` name; pygeyser keeps only local-network ones and tries IPv4 first."""
+    """The addresses of a `.local` name; pyezgeyser keeps only local-network ones and tries IPv4 first."""
     from zeroconf import AddressResolver  # type: ignore[attr-defined]  # public, though not in `__all__`
 
     from homeassistant.components import zeroconf as ha_zeroconf

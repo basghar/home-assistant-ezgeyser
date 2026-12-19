@@ -1,12 +1,12 @@
-"""The client glue: pygeyser's client, read-only and limited to four reads, on Home Assistant's session and limiter."""
+"""The client glue: pyezgeyser's client, read-only and limited to four reads, on Home Assistant's session and limiter."""
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientError
 from custom_components.ezgeyser.api import READS, async_get_client, async_get_limiter
-from pygeyser import GeyserConnectionError, GeyserError, GeyserResponseError, RequestRefused
-from pygeyser.const import MAX_BODY_BYTES, READ_PATHS
+from pyezgeyser import GeyserConnectionError, GeyserError, GeyserResponseError, RequestRefused
+from pyezgeyser.const import MAX_BODY_BYTES, READ_PATHS
 import pytest
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 

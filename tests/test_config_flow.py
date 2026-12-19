@@ -2,8 +2,8 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, patch
 
 from custom_components.ezgeyser.const import DOMAIN
-from pygeyser import FoundGeyser
-from pygeyser.parsing import parse_identity
+from pyezgeyser import FoundGeyser
+from pyezgeyser.parsing import parse_identity
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker

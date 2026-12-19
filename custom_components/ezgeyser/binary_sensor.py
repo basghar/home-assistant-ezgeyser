@@ -50,7 +50,7 @@ BINARY_SENSORS: tuple[EzGeyserBinarySensorDescription, ...] = (
     EzGeyserBinarySensorDescription(
         key="heating_vacation_mode", translation_key="heating_vacation_mode", value_fn=lambda c: c.data.vacation
     ),
-    # On while the geyser waits to retry gas after a failed ignition (`pygeyser.load_shedding`).
+    # On while the geyser waits to retry gas after a failed ignition (`pyezgeyser.load_shedding`).
     EzGeyserBinarySensorDescription(
         key="gas_load_shedding", translation_key="gas_load_shedding", value_fn=lambda c: c.load_shedding.waiting
     ),
@@ -61,7 +61,7 @@ BINARY_SENSORS: tuple[EzGeyserBinarySensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: c.data.cloud_connected,
     ),
-    # On when the geyser's clock is more than 2 minutes from Home Assistant's local time (`pygeyser.clock.clock_off`).
+    # On when the geyser's clock is more than 2 minutes from Home Assistant's local time (`pyezgeyser.clock.clock_off`).
     EzGeyserBinarySensorDescription(
         key="device_clock",
         translation_key="device_clock",

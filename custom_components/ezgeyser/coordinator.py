@@ -5,11 +5,11 @@ import logging
 import time
 from typing import override
 
-from pygeyser import GeyserError, GeyserSmoother, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
-from pygeyser.clock import clock_off
-from pygeyser.const import DATA_PATH
-from pygeyser.parsing import parse_identity, parse_preset_timer
-from pygeyser.schedule import TIMER_TOLERANCE, estimated_timer_end, next_event, preset_end
+from pyezgeyser import GeyserError, GeyserSmoother, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
+from pyezgeyser.clock import clock_off
+from pyezgeyser.const import DATA_PATH
+from pyezgeyser.parsing import parse_identity, parse_preset_timer
+from pyezgeyser.schedule import TIMER_TOLERANCE, estimated_timer_end, next_event, preset_end
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC
@@ -62,7 +62,7 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self._preset_timer: int | None = None
         self._preset_unused = False
         # The smoothed tank temperatures the temperature sensors show, by sensor key, and the rounded Wi-Fi RSSI, from
-        # pygeyser's default smoothing; `data` keeps the raw readings.
+        # pyezgeyser's default smoothing; `data` keeps the raw readings.
         self._smoother = GeyserSmoother()
         self.temperatures: dict[str, float | None] = dict.fromkeys(("temperature_top", "temperature_bottom"))
         self.wifi_rssi: int | None = None

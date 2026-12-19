@@ -5,7 +5,7 @@ from typing import Any
 from custom_components.ezgeyser.const import DOMAIN
 from custom_components.ezgeyser.sensor import NEXT_EVENT_ATTRIBUTES, heating_mode, wifi_level
 from freezegun.api import FrozenDateTimeFactory
-from pygeyser import NextEvent
+from pyezgeyser import NextEvent
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,

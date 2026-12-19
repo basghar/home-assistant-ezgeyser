@@ -304,7 +304,7 @@ input crossed a threshold. Never use a burner flag as proof that a flame is, or 
 
 ## How it works
 
-The integration reads the geyser through [pygeyser](https://github.com/basghar/pygeyser), a Python library for the same
+The integration reads the geyser through [pyezgeyser](https://github.com/basghar/pyezgeyser), a Python library for the same
 local API, which Home Assistant installs with it. The library also has controls, which this integration does not use.
 
 ### How it polls
@@ -323,7 +323,7 @@ local API, which Home Assistant installs with it. The library also has controls,
 
 The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C, so
 unsmoothed they change almost every second and store about 2,600 history rows an hour each. The top and bottom
-temperatures are therefore smoothed by pygeyser: a median of the last 5 readings drops one-off jumps, a 10-second
+temperatures are therefore smoothed by pyezgeyser: a median of the last 5 readings drops one-off jumps, a 10-second
 average removes the scatter, and the shown value changes only once that average moves 0.2 °C. That brings each sensor
 down to about 5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
 
@@ -394,7 +394,7 @@ The geyser's local web interface has no password: any device on your network can
 that it cannot be turned against the geyser:
 
 - It sends only four read-only requests: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`.
-  pygeyser's guard, limited to these four, refuses any other path, any other method, any query string, and any
+  pyezgeyser's guard, limited to these four, refuses any other path, any other method, any query string, and any
   address outside your local network before a request is sent.
 - It has no switches, buttons, numbers or other controls, and no services that change anything.
 - It never asks for or stores the geyser's Wi-Fi settings.
@@ -427,7 +427,7 @@ The tests use `pytest-homeassistant-custom-component` 0.13.375 (Home Assistant 2
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pygeyser==0.2.0
+.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pyezgeyser==0.2.0
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
 ```
 

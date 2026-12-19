@@ -1,9 +1,9 @@
 """Temperature, heating-source, gas load-shedding, Wi-Fi and timer sensors, from `/quickStatus`.
 
-The tank temperatures are smoothed (by `pygeyser.GeyserSmoother`, in `coordinator.py`); the raw readings are separate
+The tank temperatures are smoothed (by `pyezgeyser.GeyserSmoother`, in `coordinator.py`); the raw readings are separate
 sensors, disabled by default.
 The gas load-shedding totals are kept across restarts and change only when a failure or a wait ends (see
-`pygeyser.load_shedding`).
+`pyezgeyser.load_shedding`).
 """
 
 from collections.abc import Callable
@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, override
 
-from pygeyser import HeatingMode, LoadSheddingTracker, QuickStatus, WifiLevel
+from pyezgeyser import HeatingMode, LoadSheddingTracker, QuickStatus, WifiLevel
 
 from homeassistant.components.sensor import (
     RestoreSensor,

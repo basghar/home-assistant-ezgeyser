@@ -1,7 +1,7 @@
-"""The scan behind "leave the address empty": pygeyser's scan, fed by Home Assistant's own discovery.
+"""The scan behind "leave the address empty": pyezgeyser's scan, fed by Home Assistant's own discovery.
 
 Like the scan in the companion Android app: the candidates are hosts that browsed as `_http._tcp` over mDNS, plus hosts
-that Home Assistant's DHCP watcher saw named `ezgeyser-*`. pygeyser's `scan` probes them **one at a time**
+that Home Assistant's DHCP watcher saw named `ezgeyser-*`. pyezgeyser's `scan` probes them **one at a time**
 (`/cloudStatus`, then `/data`), `ezgeyser`-named ones first, at most `MAX_PROBES` of them, skipping addresses and
 geysers already added and reporting each geyser once. The whole scan, browsing included, takes at most `SCAN_TIMEOUT`
 seconds.
@@ -11,8 +11,8 @@ Nothing here sweeps a subnet: a device gets a request only if it advertised itse
 
 import asyncio
 
-from pygeyser import FoundGeyser
-from pygeyser.discovery import HTTP_SERVICE, MAX_PROBES, NAME_PREFIX, SCAN_TIMEOUT, scan
+from pyezgeyser import FoundGeyser
+from pyezgeyser.discovery import HTTP_SERVICE, MAX_PROBES, NAME_PREFIX, SCAN_TIMEOUT, scan
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession

@@ -1,4 +1,4 @@
-"""The scan: Home Assistant's DHCP and mDNS candidates, probed by pygeyser's scan one at a time."""
+"""The scan: Home Assistant's DHCP and mDNS candidates, probed by pyezgeyser's scan one at a time."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 from custom_components.ezgeyser.api import READS, async_get_limiter
 from custom_components.ezgeyser.discovery import async_scan
-from pygeyser import GeyserResponseError, Identity
-from pygeyser.discovery import MAX_PROBES
+from pyezgeyser import GeyserResponseError, Identity
+from pyezgeyser.discovery import MAX_PROBES
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -19,7 +19,7 @@ def _identity(mac: str) -> Identity:
 
 
 class Probe:
-    """Stands in for pygeyser's probe: records each host and its arguments, and answers from `answers`."""
+    """Stands in for pyezgeyser's probe: records each host and its arguments, and answers from `answers`."""
 
     def __init__(self, answers: dict[str, Identity]) -> None:
         self.answers = answers
@@ -39,7 +39,7 @@ def _candidates(dhcp: list[tuple[str, str]], mdns: list[tuple[str, str]], probe:
     with (
         patch("custom_components.ezgeyser.discovery._dhcp_candidates", return_value=dhcp),
         patch("custom_components.ezgeyser.discovery._mdns_candidates", AsyncMock(return_value=mdns)),
-        patch("pygeyser.discovery.probe", probe),
+        patch("pyezgeyser.discovery.probe", probe),
     ):
         yield
 
