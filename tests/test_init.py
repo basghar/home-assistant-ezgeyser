@@ -15,8 +15,9 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -59,6 +60,7 @@ RAW_ENTITY_IDS = {
     "sensor.kitchen_temperature_bottom_raw",
     "sensor.kitchen_network_wi_fi_rssi",
 }
+VACATION_SWITCH = "switch.kitchen_vacation_mode"
 
 
 async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -104,7 +106,7 @@ async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: fl
     await hass.async_block_till_done()
 
 
-async def test_setup_creates_one_named_device_with_twenty_four_prefixed_entities(
+async def test_setup_creates_one_named_device_with_prefixed_entities(
     hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker
 ) -> None:
     await _setup(hass, entry)
@@ -118,9 +120,9 @@ async def test_setup_creates_one_named_device_with_twenty_four_prefixed_entities
     assert device.configuration_url == f"http://{HOST}/"
     assert (dr.CONNECTION_NETWORK_MAC, MAC) in device.connections
     entities = er.async_entries_for_device(er.async_get(hass), device.id, include_disabled_entities=True)
-    assert {entity.entity_id for entity in entities} == set(ENTITY_IDS) | RAW_ENTITY_IDS
+    assert {entity.entity_id for entity in entities} == set(ENTITY_IDS) | RAW_ENTITY_IDS | {VACATION_SWITCH}
     assert {entity.entity_id for entity in entities if entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION} == (
-        RAW_ENTITY_IDS
+        RAW_ENTITY_IDS | {VACATION_SWITCH}
     )
     assert {entity.entity_id for entity in entities if entity.entity_category is er.EntityCategory.DIAGNOSTIC} == (
         DIAGNOSTIC_ENTITY_IDS
@@ -132,6 +134,78 @@ async def test_setup_creates_one_named_device_with_twenty_four_prefixed_entities
         f"http://{HOST}/quickStatus",
         f"http://{HOST}/api/schedules",
     ]
+
+
+async def _enable_vacation_switch(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await _setup(hass, entry)
+    er.async_get(hass).async_update_entity(VACATION_SWITCH, disabled_by=None)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("initial", "service", "requested"), [(0, "turn_on", 1), (1, "turn_off", 0)])
+async def test_vacation_command_uses_the_geyser_and_switch_follows_polling(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    geyser: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    initial: int,
+    service: str,
+    requested: int,
+) -> None:
+    _answer(geyser, _status(vacationMode=initial))
+    await _enable_vacation_switch(hass, entry)
+    assert hass.states.get(VACATION_SWITCH).state == (STATE_ON if initial else STATE_OFF)
+
+    _answer(geyser, _status(vacationMode=requested))
+    geyser.post(f"http://{HOST}/setVacation", text=str(requested))
+    await hass.services.async_call("switch", service, {ATTR_ENTITY_ID: VACATION_SWITCH}, blocking=True)
+    assert [(method.upper(), url.path, data) for method, url, data, _ in geyser.mock_calls] == [
+        ("GET", "/data", None),
+        ("POST", "/setVacation", {"state": str(requested)}),
+    ]
+    assert hass.states.get(VACATION_SWITCH).state == (STATE_ON if initial else STATE_OFF)
+    await _tick(hass, freezer)
+    assert hass.states.get(VACATION_SWITCH).state == (STATE_ON if requested else STATE_OFF)
+
+
+@pytest.mark.parametrize("response", [{"status": 503}, {"text": "0"}])
+async def test_vacation_command_reports_failed_or_unconfirmed_writes(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, response: dict[str, Any]
+) -> None:
+    await _enable_vacation_switch(hass, entry)
+    _answer(geyser)
+    geyser.post(f"http://{HOST}/setVacation", **response)
+    with pytest.raises(HomeAssistantError) as raised:
+        await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: VACATION_SWITCH}, blocking=True)
+    assert raised.value.translation_key == ("vacation_failed" if "status" in response else "vacation_not_confirmed")
+    assert hass.states.get(VACATION_SWITCH).state == STATE_OFF
+    assert [url.path for _, url, *_ in geyser.mock_calls] == ["/data", "/setVacation"]
+
+
+async def test_wrong_geyser_at_address_refuses_vacation_write(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker
+) -> None:
+    await _enable_vacation_switch(hass, entry)
+    _answer(geyser, data=DATA.replace(b"70:04:1D:12:34:56", b"70:04:1D:12:34:77"))
+    with pytest.raises(HomeAssistantError) as raised:
+        await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: VACATION_SWITCH}, blocking=True)
+    assert raised.value.translation_key == "wrong_device"
+    assert [url.path for _, url, *_ in geyser.mock_calls] == ["/data"]
+
+
+async def test_vacation_switch_stops_accepting_commands_at_first_missed_poll(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    await _enable_vacation_switch(hass, entry)
+    _answer(geyser, quick_status=None)
+    await _tick(hass, freezer)
+    assert hass.states.get(VACATION_SWITCH).state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.kitchen_temperature_bottom").state == "40.7"
+
+    _answer(geyser)
+    await _tick(hass, freezer, 2)
+    assert hass.states.get(VACATION_SWITCH).state == STATE_OFF
 
 
 async def test_device_page_address_follows_a_host_change_after_reload(

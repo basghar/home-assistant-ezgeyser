@@ -1,4 +1,4 @@
-"""ezGeyser Direct: reads ezGeyser water heaters over the local network, read-only."""
+"""Local ezGeyser water heater monitoring and vacation-mode control."""
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -7,7 +7,7 @@ from homeassistant.helpers.typing import ConfigType
 from .coordinator import EzGeyserConfigEntry, EzGeyserCoordinator
 from .frontend import async_register_card
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

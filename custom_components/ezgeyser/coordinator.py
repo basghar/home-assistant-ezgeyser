@@ -24,10 +24,11 @@ from pyezgeyser.schedule import TIMER_TOLERANCE, estimated_timer_end, next_event
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import now as local_now, utcnow
 
-from .api import async_get_client
+from .api import async_get_client, async_set_vacation
 from .const import (
     BACKOFF_SECONDS,
     CONF_TEMPERATURE_FILTER,
@@ -100,6 +101,8 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
             backoff = BACKOFF_SECONDS[min(self._failures, len(BACKOFF_SECONDS)) - 1]
             self.update_interval = max(POLL_INTERVAL, timedelta(seconds=backoff))
             if self._failures <= TOLERATED_FAILURES and self.data is not None:
+                # The switch stops accepting commands on the first missed poll, even while sensors hold their values.
+                self.always_update = self._failures == 1
                 return self.data
             raise _cannot_connect(error) from error
         if utcnow() >= self._schedules_due:
@@ -126,11 +129,39 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self.load_shedding.update_from(status, at, utcnow())
         temperatures = {"temperature_top": smoothed.top_temperature, "temperature_bottom": smoothed.bottom_temperature}
         # A steady raw status can still advance confirmation or the exponential average.
-        self.always_update = temperatures != self.temperatures
+        self.always_update = temperatures != self.temperatures or self._failures > 0
         self.temperatures = temperatures
         self._failures = 0
         self.update_interval = POLL_INTERVAL
         return status
+
+    @property
+    def vacation_available(self) -> bool:
+        """Allow commands only with a successful poll and a known vacation state."""
+        return self.last_update_success and self._failures == 0 and self.data.vacation is not None
+
+    async def async_set_vacation(self, on: bool) -> None:
+        """Verify the device before sending one command. The next poll reports its state."""
+        if not self.vacation_available:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="vacation_unavailable")
+
+        try:
+            await self._check_identity()
+            if not self.vacation_available:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="vacation_unavailable")
+            confirmed = await async_set_vacation(self.hass, self.client.host, on)
+        except UpdateFailed as error:
+            self._identity_due = utcnow()
+            self.async_set_update_error(error)
+            raise
+        except GeyserError as error:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="vacation_failed",
+                translation_placeholders={"reason": str(error)},
+            ) from error
+        if confirmed != on:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="vacation_not_confirmed")
 
     async def _follow_timer(self, status: QuickStatus) -> None:
         """Keep the running timer's end, so the next event changes only when a timer starts, its end is corrected, or

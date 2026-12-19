@@ -30,6 +30,11 @@
         "default": "mdi:restart"
       }
     },
+    "switch": {
+      "vacation_mode": {
+        "default": "mdi:beach"
+      }
+    },
     "binary_sensor": {
       "temperature_top_ok": {
         "default": "mdi:thermometer-check"

@@ -1,7 +1,8 @@
 # ezGeyser Direct for Home Assistant
 
 A Home Assistant integration that reads **ezGeyser** water heaters **directly over your local network**: tank
-temperatures, heating, gas load shedding and the next scheduled event, with two dashboard cards to show them.
+temperatures, heating, gas load shedding and the next scheduled event, with two dashboard cards to show them and an
+optional vacation mode switch.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-dark.png">
@@ -16,13 +17,14 @@ temperatures, heating, gas load shedding and the next scheduled event, with two 
 
 ## Features
 
-- **Local and read-only.** It reads the geyser over your network and never changes anything on it or talks to the
-  vendor's cloud. See [Safety](#safety).
+- **Local.** It never talks to the vendor's cloud. Its one control is the optional
+  [vacation mode switch](#vacation-mode), with a blueprint that pauses heating once the tank is hot.
 - **Finds your geysers** on its own; you just name them.
 - **Two dashboard cards:** the [overview card](#geyser-overview-card) for each geyser, and the
   [gas load shedding card](#gas-load-shedding-card) for its last 3 days without gas.
 - **Gas load shedding:** see when the geyser is waiting to retry gas, and how often ignition fails.
-- **Small history:** smoothed temperatures and Wi-Fi levels store a few rows an hour instead of thousands.
+- **Steady readings:** [temperature filtering](#temperature-filtering) per geyser, and temperatures and Wi-Fi levels
+  that store a few history rows an hour instead of thousands.
 
 ## Install
 
@@ -51,7 +53,8 @@ link with type **Integration**, download **ezGeyser Direct**, and restart.
 restart. Copy it again to update.
 
 **Updates** show in **Settings > Marketplace > Updates**. Install the update, restart Home Assistant, and refresh your
-browser so the cards load their new version.
+browser so the cards load their new version. The first restart after an install or update needs internet access, so
+Home Assistant can install the [pyezgeyser](https://github.com/basghar/pyezgeyser) library.
 
 **Uninstall:** open **ezGeyser Direct** in **Settings > Marketplace > Installed**, select **Uninstall**, and restart.
 Home Assistant warns you first if this also deletes your geysers' devices and entities.
@@ -173,11 +176,11 @@ One geyser's [gas load shedding](#gas-load-shedding) over the last 3 days.
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card with the Load shedding badge: a strip per day for 3 days, with the schedule tinted, waiting for gas with a line per failed try, gas on the top half and electric on the bottom, and a timer late on Saturday. Today waited 50 min; Sunday, open, waited 40 min in two episodes, 5:00 to 5:20 AM and 6:00 to 6:20 PM, each 3 tries, lit; Saturday waited 3 h 10 m. Footer: 4 h 40 m without gas over 3 days"></td>
+    <td width="50%" align="center"><b>Yesterday open</b><br><img src="assets/screenshots/load-shedding-card.png" width="393" alt="Load shedding card with the Load shedding badge: a strip per day for 3 days, with the schedule tinted, waiting for gas with a line per failed try, gas on the top half and electric on the bottom, and a timer late two days ago. Today waited 50 min; Yesterday, open, waited 40 min in two episodes, 5:00 to 5:20 AM and 6:00 to 6:20 PM, each 3 tries, lit; the day before waited 3 h 10 m. Footer: 4 h 40 m without gas over 3 days"></td>
     <td width="50%" align="center"><b>Today open</b><br><img src="assets/screenshots/load-shedding-card-dark.png" width="393" alt="The same card in the dark theme with today open: an episode going since 1:40 PM, 3 tries so far, all failed, and one from 5:00 to 5:20 AM that lit after 3 tries"></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><b>Snapped to an event</b><br><img src="assets/screenshots/load-shedding-card-point.png" width="393" alt="The same card in the dark theme, pointing at Sunday and snapped to 6:20 PM, where the wait ended and the gas started: a filled marker on that strip, and a pop-up: Schedule 6 to 9 PM; Waiting for gas, then lit, 6:00 to 6:20 PM, 20 min, 2 failed tries; Heating on gas, 6:20 to 7:10 PM, 50 min"></td>
+    <td width="50%" align="center"><b>Snapped to an event</b><br><img src="assets/screenshots/load-shedding-card-point.png" width="393" alt="The same card in the dark theme, pointing at yesterday and snapped to 6:20 PM, where the wait ended and the gas started: a filled marker on that strip, and a pop-up: Schedule 6 to 9 PM; Waiting for gas, then lit, 6:00 to 6:20 PM, 20 min, 2 failed tries; Heating on gas, 6:20 to 7:10 PM, 50 min"></td>
     <td width="50%"></td>
   </tr>
 </table>
@@ -213,10 +216,10 @@ it takes a whole section's width.
     <td colspan="2" align="center"><b>Wide screen</b><br><img src="assets/screenshots/load-shedding-history-wide.png" width="800" alt="Load shedding history on a wide screen: the presets and the range arrows on one row, the four tiles in a row, and the episodes in three columns"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>Zoomed to a schedule window</b><br><img src="assets/screenshots/load-shedding-history-zoom.png" width="800" alt="Load shedding history on a wide screen, dark theme, with Show set to the 6 to 9 PM schedule: the strips cover 6 to 9 PM, waited on 4 of 7 days in this window, 1 h 40 m on average; Saturday and Wednesday waited 3 h with 2 h 5 m on electric; the zoom bar marks 6 to 9 PM, and the list shows the 4 episodes in it"></td>
+    <td colspan="2" align="center"><b>Zoomed to a schedule window</b><br><img src="assets/screenshots/load-shedding-history-zoom.png" width="800" alt="Load shedding history on a wide screen, dark theme, with Show set to the 6 to 9 PM schedule: the strips cover 6 to 9 PM, waited on 4 of 7 days in this window, 1 h 40 m on average; the days 2 and 5 days ago waited 3 h with 2 h 5 m on electric; the zoom bar marks 6 to 9 PM, and the list shows the 4 episodes in it"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><b>Snapped to an event</b><br><img src="assets/screenshots/load-shedding-history-point.png" width="800" alt="Load shedding history on a wide screen, dark theme, pointing at Saturday and snapped to 6:30 PM, where try 4 failed and the electric started: a filled marker on that strip, fainter lines at 6:30 PM on the other days, and a pop-up: Schedule 6 to 9 PM; Waiting for gas, stopped trying, 6:00 to 9:00 PM, 3 h, 18 failed tries; Heating on electric, 6:30 to 8:35 PM, 2 h 5 m"></td>
+    <td colspan="2" align="center"><b>Snapped to an event</b><br><img src="assets/screenshots/load-shedding-history-point.png" width="800" alt="Load shedding history on a wide screen, dark theme, pointing at the day 2 days ago and snapped to 6:30 PM, where try 4 failed and the electric started: a filled marker on that strip, fainter lines at 6:30 PM on the other days, and a pop-up: Schedule 6 to 9 PM; Waiting for gas, stopped trying, 6:00 to 9:00 PM, 3 h, 18 failed tries; Heating on electric, 6:30 to 8:35 PM, 2 h 5 m"></td>
   </tr>
   <tr>
     <td width="50%" align="center"><b>An episode</b><br><img src="assets/screenshots/load-shedding-episode.png" width="393" alt="Load shedding episode window: started 6:00 PM, first try failed; ended 9:00 PM, stopped trying; during the 6 to 9 PM schedule; lasted 3 h; electric took over 6:30 to 8:35 PM, 2 h 5 m; 18 tries, all failed, each with its time; it stopped when the schedule ended"></td>
@@ -261,9 +264,9 @@ For a geyser named **Kitchen**:
 
 | Entity ID | Shows |
 |---|---|
-| `sensor.kitchen_temperature_top` | Top sensor, °C, [smoothed](#smoothed-temperatures). Unknown while the sensor reports a fault. |
+| `sensor.kitchen_temperature_top` | Top sensor, °C, [filtered](#temperature-filtering). Unknown while the sensor reports a fault. |
 | `binary_sensor.kitchen_temperature_top_ok` | **OK** / **Fault**: whether the top sensor reading is valid. |
-| `sensor.kitchen_temperature_bottom` | Bottom sensor, °C, [smoothed](#smoothed-temperatures). Unknown while the sensor reports a fault. |
+| `sensor.kitchen_temperature_bottom` | Bottom sensor, °C, [filtered](#temperature-filtering). Unknown while the sensor reports a fault. |
 | `binary_sensor.kitchen_temperature_bottom_ok` | **OK** / **Fault**: whether the bottom sensor reading is valid. |
 | `sensor.kitchen_temperature_target` | The target the geyser is heating to, °C: from a running timer, the current schedule entry, or 0. 0 means no heating. |
 | `binary_sensor.kitchen_burner_left_flame_sensor` | **Flame** / **No flame**: flame input 1 (`burner1Status`). |
@@ -273,6 +276,7 @@ For a geyser named **Kitchen**:
 | `sensor.kitchen_heating_source` | **Gas**, **Electric**, **Both together** or **Unknown**: the source in use; switch-over can temporarily replace the one you chose. |
 | `binary_sensor.kitchen_heating_boost_mode` | **Active** / **Inactive**: boost mode. |
 | `binary_sensor.kitchen_heating_vacation_mode` | **Active** / **Inactive**: vacation mode. |
+| `switch.kitchen_vacation_mode` | Disabled by default. Turns vacation mode on or off; see [Vacation mode](#vacation-mode). |
 | `sensor.kitchen_timer_remaining` | Whole minutes left on the running timer (at least 1 while any time is left), shown without a unit. 0 when no timer runs. |
 | `binary_sensor.kitchen_gas_load_shedding` | **Active** / **Inactive**: whether the geyser is waiting to retry gas after a failed ignition; see [Gas load shedding](#gas-load-shedding). |
 | `sensor.kitchen_gas_retry` | When the geyser will next try gas; unknown while it is not waiting. |
@@ -282,8 +286,8 @@ For a geyser named **Kitchen**:
 | `sensor.kitchen_network_wi_fi_signal` | **Excellent** (−50 dBm or stronger), **Good** (to −60), **Fair** (to −70), **Weak** (to −80) or **Very weak**. |
 | `binary_sensor.kitchen_network_cloud_connection` | **Connected** / **Disconnected**: the geyser's link to the ezGeyser cloud, which the official app uses. |
 | `binary_sensor.kitchen_device_clock` | **Problem** / **OK**: whether the geyser's clock is off; see [Next scheduled event](#next-scheduled-event). |
-| `sensor.kitchen_temperature_top_raw` | Disabled by default. The top sensor's reading every second, unsmoothed. |
-| `sensor.kitchen_temperature_bottom_raw` | Disabled by default. The bottom sensor's reading every second, unsmoothed. |
+| `sensor.kitchen_temperature_top_raw` | Disabled by default. The top sensor's reading every second, unfiltered. |
+| `sensor.kitchen_temperature_bottom_raw` | Disabled by default. The bottom sensor's reading every second, unfiltered. |
 | `sensor.kitchen_network_wi_fi_rssi` | Disabled by default. The Wi-Fi signal rounded to 5 dBm steps; see [Wi-Fi history](#wi-fi-history). |
 
 The labels are for display. In automations and templates, binary sensors are `on` (the first label) or `off`, the
@@ -304,8 +308,9 @@ input crossed a threshold. Never use a burner flag as proof that a flame is, or 
 
 ## How it works
 
-The integration reads the geyser through [pyezgeyser](https://github.com/basghar/pyezgeyser), a Python library for the same
-local API, which Home Assistant installs with it. The library also has controls, which this integration does not use.
+The integration talks to the geyser through [pyezgeyser](https://github.com/basghar/pyezgeyser), a Python library for
+the same local API, which Home Assistant installs with it. Polling uses a read-only client; only the
+[vacation mode switch](#vacation-mode) sends a command.
 
 ### How it polls
 
@@ -319,37 +324,28 @@ local API, which Home Assistant installs with it. The library also has controls,
 - The scan asks only devices that announced themselves on the network, one at a time, at most 8 per scan. It never
   tries every address in your network.
 
-### Smoothed temperatures
+### Temperature filtering
 
-Choose **Settings > Devices & services > ezGeyser Direct > Configure > Temperature filtering** for each geyser.
-Changes take effect on its next successful poll and start fresh temperature histories. Wi-Fi, raw temperature
-sensors and load-shedding tracking are independent of this choice.
+The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C,
+and some geysers report short bursts that are several degrees off. Unfiltered, each sensor stores about 2,600 history
+rows an hour. Choose a mode for each geyser under **Settings > Devices & services > ezGeyser Direct > Configure >
+Temperature filtering**:
 
 | Mode | Top and bottom temperatures |
 |---|---|
-| Off | Show each valid reading directly. |
-| Standard (default) | Apply the existing median, average and deadband. |
-| Enhanced | Check abrupt jumps of at least 2 °C for five readings before normal smoothing. |
-| Aggressive | Check jumps of at least 1.5 °C for eight readings before normal smoothing. |
+| Off | Every valid reading as it comes. |
+| Standard (default) | A median of the last 5 readings drops one-off jumps, a 10-second average removes the scatter, and the value changes only once the average moves 0.2 °C. |
+| Enhanced | Standard, after holding a jump of 2 °C or more from the last 30 seconds until it lasts 5 readings. |
+| Aggressive | Standard, after holding a jump of 1.5 °C or more until it lasts 8 readings. |
 
-Enhanced and Aggressive compare each sensor with its previous 30 seconds of accepted readings after five samples.
-They also account for normal variation using the median absolute deviation. A suspected spike or dip holds the last
-displayed temperature until it clears or persists. At one poll per second a sustained jump can take four or seven
-extra seconds to confirm. A longer burst can still pass. A fault shows unknown immediately, with private history
-retained for up to three seconds since the last accepted reading. Use the raw sensors to investigate interference.
-
-#### Standard smoothing
-
-The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C, so
-unsmoothed they change almost every second and store about 2,600 history rows an hour each. The top and bottom
-temperatures use pyezgeyser by default. In Standard mode, a median of the last 5 readings drops one-off jumps, a 10-second
-average removes the scatter, and the shown value changes only once that average moves 0.2 °C. That brings each sensor
-down to about 5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
-
-- A real change shows within about 30 seconds, and the shown value can be up to 0.2 °C from the average.
-- A sensor fault shows at once. After 30 seconds without a reading, smoothing starts over.
-- For the unsmoothed reading every second, enable **Temperature top raw** or **Temperature bottom raw** (**Settings >
-  Devices > your geyser > entities not shown**), at the full history cost above.
+- Standard brings each sensor down to about 5 to 15 history rows an hour while the water cools or sits idle, and a
+  few a minute while it heats. A real change shows within about 30 seconds.
+- Enhanced and Aggressive delay a real jump by 4 or 7 seconds; a burst longer than that still passes. Use Enhanced
+  for a geyser with erratic readings.
+- A sensor fault shows at once. After 30 seconds without a reading (3 seconds for the jump check), filtering
+  starts over, as it does when you change the mode.
+- For the unfiltered reading every second, enable **Temperature top raw** or **Temperature bottom raw** (**Settings >
+  Devices > your geyser > entities not shown**), at the full history cost.
 
 ### Wi-Fi history
 
@@ -407,15 +403,41 @@ leaves it out or there is no event:
 | `repeat_days` | The days it runs on, `sunday` to `saturday`; `null` for the defaults after a timer. |
 | `timer_end` | `true` when the event is a running timer's end, `false` for a schedule. |
 
+## Vacation mode
+
+Vacation mode pauses the geyser's schedule; a running timer still heats. To control it, enable the **Vacation mode**
+switch on the geyser's device page (**Settings > Devices & services > ezGeyser Direct**). The switch shows what the
+geyser reports on its next read.
+
+The [blueprint](blueprints/vacation_temperature.yaml) turns vacation mode on once the tank is hot and off again once it
+has cooled. Copy it to `config/blueprints/automation/ezgeyser/vacation_temperature.yaml`, then create an automation
+from **ezGeyser vacation control by bottom temperature** under **Settings > Automations & scenes > Blueprints**, and
+pick the same geyser's **Temperature bottom**, **Temperature target**, **Temperature bottom OK** and **Vacation mode**
+entities.
+
+The target is the geyser's current one, from the running timer or schedule, or 55 °C when it reports none. For a
+55 °C target with the default **Pause offset** of −3 °C:
+
+| Bottom temperature | Vacation mode |
+|---|---|
+| 55 °C or more | On at once |
+| 52 °C or more for 30 seconds | On |
+| 48 °C or less for 30 seconds | Off |
+
+The offset goes from 0 to −6 °C; a larger one helps when the firmware stops heating before the tank reaches the
+target. A °F geyser uses the same offsets converted. A sensor fault, a lost connection or an unknown target suspends
+changes, and the 55 °C fallback never sets a target or starts heating by itself. While the automation is enabled, it
+can undo a manual change, so disable it to use vacation mode by hand.
+
 ## Safety
 
-The geyser's local web interface has no password: any device on your network can use it. This integration is built so
-that it cannot be turned against the geyser:
+The geyser's local web interface has no password. Any device on your network can use it.
 
-- It sends only four read-only requests: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`.
-  pyezgeyser's guard, limited to these four, refuses any other path, any other method, any query string, and any
-  address outside your local network before a request is sent.
-- It has no switches, buttons, numbers or other controls, and no services that change anything.
+- Polling sends only four reads: `GET /quickStatus`, `GET /data`, `GET /cloudStatus` and `GET /api/schedules`.
+- The only command is `POST /setVacation`, sent when you or an automation use the vacation mode switch, which is
+  disabled by default. The geyser's firmware keeps control of heating and its safeguards.
+- pyezgeyser's guard refuses any other path, method or query string, and any address outside your local network,
+  before a request is sent. Commands share polling's one-request-at-a-time limit.
 - It never asks for or stores the geyser's Wi-Fi settings.
 
 ## Troubleshooting
@@ -446,7 +468,8 @@ The tests use `pytest-homeassistant-custom-component` 0.13.375 (Home Assistant 2
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pyezgeyser==0.2.0
+.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy \
+  $(jq -r '.requirements[]' custom_components/ezgeyser/manifest.json)
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
 ```
 

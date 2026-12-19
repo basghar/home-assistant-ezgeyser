@@ -197,6 +197,11 @@
         }
       }
     },
+    "switch": {
+      "vacation_mode": {
+        "name": "Vacation mode"
+      }
+    },
     "binary_sensor": {
       "temperature_top_ok": {
         "name": "Temperature top OK",
@@ -275,6 +280,15 @@
     },
     "wrong_device": {
       "message": "A different device answers at the geyser's address. Reconfigure it with the right address."
+    },
+    "vacation_unavailable": {
+      "message": "The geyser's vacation mode is unavailable."
+    },
+    "vacation_failed": {
+      "message": "Could not change vacation mode. {reason}"
+    },
+    "vacation_not_confirmed": {
+      "message": "The geyser reported a different vacation mode from the one requested."
     }
   }
 }

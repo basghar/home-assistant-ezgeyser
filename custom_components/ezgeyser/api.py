@@ -1,4 +1,4 @@
-"""How the integration reaches a geyser: a pyezgeyser client, read-only and limited to the four reads it needs.
+"""Poll geysers read-only and send explicit vacation-mode commands through pyezgeyser.
 
 Every client goes through Home Assistant's shared HTTP session and one lock shared by every geyser and every flow, so
 only one request is in flight at a time (see "How it polls" in the README). `.local` names are resolved over Home
@@ -32,7 +32,17 @@ def async_get_limiter(hass: HomeAssistant) -> asyncio.Lock:
 
 
 def async_get_client(hass: HomeAssistant, host: str) -> GeyserClient:
-    """The only way the integration builds a client for `host`."""
+    """Build the read-only client used by polling and setup."""
+    return _async_make_client(hass, host, read_only=True, reads=READS)
+
+
+async def async_set_vacation(hass: HomeAssistant, host: str, on: bool) -> bool:
+    """Send the only write operation exposed by the integration."""
+    client = _async_make_client(hass, host, read_only=False, reads=frozenset())
+    return await client.set_vacation(on)
+
+
+def _async_make_client(hass: HomeAssistant, host: str, *, read_only: bool, reads: frozenset[str]) -> GeyserClient:
 
     async def resolve(name: str) -> list[str]:
         return await _async_resolve(hass, name)
@@ -41,8 +51,8 @@ def async_get_client(hass: HomeAssistant, host: str) -> GeyserClient:
         host,
         session=async_get_clientsession(hass),
         limiter=async_get_limiter(hass),
-        read_only=True,
-        reads=READS,
+        read_only=read_only,
+        reads=reads,
         resolver=resolve,
     )
 

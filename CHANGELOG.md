@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 (2026-12-20)
+
+- Add an optional **Vacation mode** switch, disabled by default. It sends `POST /setVacation`, the integration's only
+  command; polling stays read-only.
+- Add an automation blueprint that turns vacation mode on at the target, or after 30 seconds at a configurable
+  **Pause offset** below it (−3 °C by default), and off after 30 seconds 7 °C below it.
+- README: rewritten for temperature filtering, vacation mode and the pyezgeyser library.
 
 ## 0.10.0 (2026-12-20)
 
