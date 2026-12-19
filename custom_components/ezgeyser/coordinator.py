@@ -5,7 +5,7 @@ import logging
 import time
 from typing import override
 
-from pygeyser import GeyserError, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
+from pygeyser import GeyserError, GeyserSmoother, Identity, LoadSheddingTracker, NextEvent, QuickStatus, Schedule
 from pygeyser.clock import clock_off
 from pygeyser.const import DATA_PATH
 from pygeyser.parsing import parse_identity, parse_preset_timer
@@ -25,7 +25,6 @@ from .const import (
     POLL_INTERVAL,
     TOLERATED_FAILURES,
 )
-from .smoothing import TemperatureFilter, WifiRssiFilter
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,10 +61,10 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         # `/data.presetTimer` from the last `/data` read, and whether no poll has used it yet.
         self._preset_timer: int | None = None
         self._preset_unused = False
-        # The smoothed tank temperatures the temperature sensors show, by sensor key; `data` keeps the raw readings.
-        self._filters = {"temperature_top": TemperatureFilter(), "temperature_bottom": TemperatureFilter()}
-        self.temperatures: dict[str, float | None] = dict.fromkeys(self._filters)
-        self._rssi_filter = WifiRssiFilter()
+        # The smoothed tank temperatures the temperature sensors show, by sensor key, and the rounded Wi-Fi RSSI, from
+        # pygeyser's default smoothing; `data` keeps the raw readings.
+        self._smoother = GeyserSmoother()
+        self.temperatures: dict[str, float | None] = dict.fromkeys(("temperature_top", "temperature_bottom"))
         self.wifi_rssi: int | None = None
         # Failed ignitions and the waits after them, counted from every reading.
         self.load_shedding = LoadSheddingTracker()
@@ -105,13 +104,11 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
             next_event(self.schedules, status.device_clock, now, self.timer_end) if self.schedules is not None else None
         )
         at = time.monotonic()
-        self.wifi_rssi = self._rssi_filter.update(status.rssi, at)
+        smoothed = self._smoother.quick_status(status, at)
+        self.wifi_rssi = smoothed.rssi
         self.load_shedding.update_from(status, at, utcnow())
-        for key, reading in (
-            ("temperature_top", status.top_temperature),
-            ("temperature_bottom", status.bottom_temperature),
-        ):
-            self.temperatures[key] = self._filters[key].update(reading, at)
+        self.temperatures["temperature_top"] = smoothed.top_temperature
+        self.temperatures["temperature_bottom"] = smoothed.bottom_temperature
         self._failures = 0
         self.update_interval = POLL_INTERVAL
         return status

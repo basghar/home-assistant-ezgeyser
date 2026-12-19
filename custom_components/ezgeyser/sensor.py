@@ -1,6 +1,7 @@
 """Temperature, heating-source, gas load-shedding, Wi-Fi and timer sensors, from `/quickStatus`.
 
-The tank temperatures are smoothed (see `smoothing.py`); the raw readings are separate sensors, disabled by default.
+The tank temperatures are smoothed (by `pygeyser.GeyserSmoother`, in `coordinator.py`); the raw readings are separate
+sensors, disabled by default.
 The gas load-shedding totals are kept across restarts and change only when a failure or a wait ends (see
 `pygeyser.load_shedding`).
 """

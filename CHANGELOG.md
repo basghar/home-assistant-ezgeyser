@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- The geyser is now read through [pygeyser](https://github.com/basghar/pygeyser), a library for its local API.
-  Home Assistant downloads it with the update, so the first start after updating needs internet access. Entities,
-  attributes and cards are unchanged, and the integration still sends only the same four read-only requests.
+- The geyser is now read through [pygeyser](https://github.com/basghar/pygeyser), a library for its local API, which now
+  also does the temperature and Wi-Fi RSSI smoothing, unchanged. Home Assistant downloads it with the update, so the
+  first start after updating needs internet access. Entities, attributes and cards are unchanged, and the integration
+  still sends only the same four read-only requests.
 
 ## 0.8.7 (2026-12-18)
 

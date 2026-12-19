@@ -323,9 +323,9 @@ local API, which Home Assistant installs with it. The library also has controls,
 
 The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C, so
 unsmoothed they change almost every second and store about 2,600 history rows an hour each. The top and bottom
-temperatures are therefore smoothed: a median of the last 5 readings drops one-off jumps, a 10-second average removes
-the scatter, and the shown value changes only once that average moves 0.2 °C. That brings each sensor down to about
-5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
+temperatures are therefore smoothed by pygeyser: a median of the last 5 readings drops one-off jumps, a 10-second
+average removes the scatter, and the shown value changes only once that average moves 0.2 °C. That brings each sensor
+down to about 5 to 15 history rows an hour while the water cools or sits idle, and a few a minute while it heats.
 
 - A real change shows within about 30 seconds, and the shown value can be up to 0.2 °C from the average.
 - A sensor fault shows at once. After 30 seconds without a reading, smoothing starts over.
@@ -427,7 +427,7 @@ The tests use `pytest-homeassistant-custom-component` 0.13.375 (Home Assistant 2
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pygeyser==0.1.0
+.venv/bin/pip install pytest-homeassistant-custom-component==0.13.375 zeroconf ruff mypy pygeyser==0.2.0
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
 ```
 
