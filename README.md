@@ -416,16 +416,17 @@ pick the same geyser's **Temperature bottom**, **Temperature target**, **Tempera
 entities.
 
 The target is the geyser's current one, from the running timer or schedule, or 55 °C when it reports none. For a
-55 °C target with the default **Pause offset** of −3 °C:
+55 °C target with the default **Pause offset** of −3 °C and **Resume offset** of −5 °C:
 
 | Bottom temperature | Vacation mode |
 |---|---|
 | 55 °C or more | On at once |
 | 52 °C or more for 30 seconds | On |
-| 48 °C or less for 30 seconds | Off |
+| 47 °C or less for 30 seconds | Off |
 
-The offset goes from 0 to −6 °C; a larger one helps when the firmware stops heating before the tank reaches the
-target. A °F geyser uses the same offsets converted. A sensor fault, a lost connection or an unknown target suspends
+The pause offset goes from 0 to −6 °C below the target; a larger one helps when the firmware stops heating before the
+tank reaches the target. The resume offset goes from −5 to −10 °C below that pause point, so it moves with the pause
+offset. A °F geyser uses the same offsets converted. A sensor fault, a lost connection or an unknown target suspends
 changes, and the 55 °C fallback never sets a target or starts heating by itself. While the automation is enabled, it
 can undo a manual change, so disable it to use vacation mode by hand.
 

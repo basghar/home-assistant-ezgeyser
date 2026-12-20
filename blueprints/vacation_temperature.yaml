@@ -3,7 +3,7 @@ blueprint:
   description: >
     Pause scheduled heating immediately at the target, or after 30 seconds at or above the pause offset below it
     (default 3°C below).
-    Allow heating again after 30 seconds at least 7°C below the target.
+    Allow heating again after 30 seconds at or below the resume offset below that pause point (default 5°C below).
     Use the current schedule or timer target and fall back to 55°C when the geyser reports no target.
     Select the filtered bottom temperature, target, bottom sensor status and vacation switch from the same geyser.
   domain: automation
@@ -52,6 +52,20 @@ blueprint:
           step: 0.5
           unit_of_measurement: "°C"
           mode: slider
+    resume_offset:
+      name: Resume offset
+      description: >
+        Degrees below the pause point (the target plus the pause offset) at which vacation mode turns off after a
+        30-second hold, from -5 to -10. With a 55°C target, a -3 pause offset and a -5 resume offset, vacation mode
+        turns on at 52°C and off at 47°C. Set in °C; a °F geyser uses the same offset converted (-5°C is -9°F).
+      default: -5
+      selector:
+        number:
+          min: -10
+          max: -5
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: slider
 
 triggers:
   - trigger: state
@@ -69,6 +83,7 @@ variables:
   bottom_ok_entity: !input bottom_ok
   vacation_entity: !input vacation_switch
   pause_offset: !input pause_offset
+  resume_offset: !input resume_offset
   requested_state: "{{ 'on' if is_state(vacation_entity, 'off') else 'off' }}"
   end_hold_at_target: false
 
@@ -92,8 +107,9 @@ conditions:
             {{ not is_state(vacation_entity, 'off') or bottom < ((target + offset) | round(8))
                or (end_hold_at_target and bottom >= target) }}
           {% else %}
-            {% set gap = 12.6 if unit == '°F' else 7 %}
-            {{ not is_state(vacation_entity, 'on') or bottom > ((target - gap) | round(8)) }}
+            {% set resume = (pause_offset | float(-3)) + (resume_offset | float(-5)) %}
+            {% set offset = resume * (1.8 if unit == '°F' else 1) %}
+            {{ not is_state(vacation_entity, 'on') or bottom > ((target + offset) | round(8)) }}
           {% endif %}
 
 actions:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Blueprint: a **Resume offset** input sets how far below the pause point vacation mode turns off, from −5 to −10 °C,
+  so it moves with the **Pause offset**. The default of −5 °C turns it off 8 °C below the target, at 47 °C for 55 °C,
+  instead of the fixed 7 °C below it.
+
 ## 0.10.1 (2026-12-20)
 
 - Add an optional **Vacation mode** switch, disabled by default. It sends `POST /setVacation`, the integration's only

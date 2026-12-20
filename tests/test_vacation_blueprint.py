@@ -45,7 +45,7 @@ async def automation_config(hass: HomeAssistant, tmp_path: Path) -> AsyncIterato
     hass.config.config_dir = str(tmp_path)
     blueprint = tmp_path / "blueprints" / "automation" / "vacation_temperature.yaml"
     await hass.async_add_executor_job(_install_blueprint, blueprint)
-    yield {"automation": [{"alias": "Vacation test", "use_blueprint": {"path": blueprint.name, "input": INPUTS}}]}
+    yield {"automation": [{"alias": "Vacation test", "use_blueprint": {"path": blueprint.name, "input": dict(INPUTS)}}]}
     if hass.states.get("automation.vacation_test") is not None:
         await hass.services.async_call(
             "automation", "turn_off", {"entity_id": "automation.vacation_test"}, blocking=True
@@ -66,15 +66,20 @@ async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: in
 
 
 @pytest.mark.parametrize(
-    ("offset", "unit", "target", "upper", "lower", "unset", "fallback_upper", "fallback_lower"),
+    ("offset", "resume", "unit", "target", "upper", "lower", "unset", "fallback_upper", "fallback_lower"),
     [
-        # The default offset, -3°C (-5.4°F).
-        (None, "°C", 60, 57, 53, 0, 52, 48),
-        (None, "°F", 140, 134.6, 127.4, 32, 125.6, 118.4),
-        # A chosen offset.
-        (-1, "°C", 60, 59, 53, 0, 54, 48),
-        (-1, "°F", 140, 138.2, 127.4, 32, 129.2, 118.4),
-        (-2.5, "°C", 60, 57.5, 53, 0, 52.5, 48),
+        # The default offsets, -3°C (-5.4°F) below the target and -5°C (-9°F) below that.
+        (None, None, "°C", 60, 57, 52, 0, 52, 47),
+        (None, None, "°F", 140, 134.6, 125.6, 32, 125.6, 116.6),
+        # A chosen pause offset moves both limits.
+        (-1, None, "°C", 60, 59, 54, 0, 54, 49),
+        (-1, None, "°F", 140, 138.2, 129.2, 32, 129.2, 120.2),
+        (-2.5, None, "°C", 60, 57.5, 52.5, 0, 52.5, 47.5),
+        (-6, None, "°C", 60, 54, 49, 0, 49, 44),
+        # A chosen resume offset, below the pause point.
+        (None, -7, "°C", 60, 57, 50, 0, 52, 45),
+        (None, -10, "°F", 140, 134.6, 116.6, 32, 125.6, 107.6),
+        (-1, -10, "°C", 60, 59, 49, 0, 54, 44),
     ],
 )
 async def test_blueprint_applies_the_band_and_cancels_if_inputs_become_invalid(
@@ -82,6 +87,7 @@ async def test_blueprint_applies_the_band_and_cancels_if_inputs_become_invalid(
     freezer: FrozenDateTimeFactory,
     automation_config: dict,
     offset: float | None,
+    resume: float | None,
     unit: str,
     target: float,
     upper: float,
@@ -90,8 +96,11 @@ async def test_blueprint_applies_the_band_and_cancels_if_inputs_become_invalid(
     fallback_upper: float,
     fallback_lower: float,
 ) -> None:
+    inputs = automation_config["automation"][0]["use_blueprint"]["input"]
     if offset is not None:
-        automation_config["automation"][0]["use_blueprint"]["input"] = {**INPUTS, "pause_offset": offset}
+        inputs["pause_offset"] = offset
+    if resume is not None:
+        inputs["resume_offset"] = resume
     freezer.move_to(utcnow().replace(second=1, microsecond=0))
     attributes = {ATTR_UNIT_OF_MEASUREMENT: unit}
     hass.states.async_set(INPUTS["bottom_temperature"], str(upper - 0.1), attributes)
