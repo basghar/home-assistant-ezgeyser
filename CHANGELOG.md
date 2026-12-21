@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.2 (2026-12-21)
 
 - Add top and bottom temperature variation diagnostics using pyezgeyser 0.4.0. Each shows the largest
   one-minute swing over the past day, the top three incidents and counts by type across restarts.
-
-- Blueprint: a **Resume offset** input sets how far below the pause point vacation mode turns off, from −5 to −10 °C,
-  so it moves with the **Pause offset**. The default of −5 °C turns it off 8 °C below the target, at 47 °C for 55 °C,
-  instead of the fixed 7 °C below it.
+- The vacation blueprint now has a **Resume offset** of 5 to 10 °C below the pause point. With the default
+  offsets and a 55 °C target, the 30-second hold thresholds are 52 °C to pause and 47 °C to resume.
 
 ## 0.10.1 (2026-12-20)
 
