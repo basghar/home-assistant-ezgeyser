@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.3 (2026-12-21)
+
+- The gas load shedding card is now the **Heating history** card (**ezGeyser heating history** in the card picker),
+  since it also shows schedules, timers, gas and electric heating and the tank temperature. Its type,
+  `custom:ezgeyser-load-shedding-card`, is unchanged, so dashboards keep working. Its History window now has the same
+  title, and the episode list under it is now headed **Load shedding episodes**.
+- History window: drag across the day strips with a mouse to select a time window and zoom to it. The selection snaps
+  to 5 minutes and is at least 30 minutes long. Escape cancels it. On touch, pressing and sliding still moves the
+  pointer.
+
 ## 0.10.2 (2026-12-21)
 
 - Add top and bottom temperature variation diagnostics using pyezgeyser 0.4.0. Each shows the largest
