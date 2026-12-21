@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.4 (2026-12-21)
+
+- History window: dragging across the day strips or on the zoom bar no longer snaps to 5 minutes, and there is no
+  30-minute minimum. A selection follows the mouse exactly, down to a second. Windows under 15 minutes show seconds in
+  their times, the time axis, the pointer and the day figures.
+- Zoom bar: a short window is drawn at least 12 px wide, with its handles just outside it, so it can still be moved and
+  resized. A click on the bar without dragging no longer starts a window, and a grabbed end no longer jumps to the
+  pointer.
+- Show menu: schedule windows shorter than 30 minutes keep their length.
+
 ## 0.10.3 (2026-12-21)
 
 - The gas load shedding card is now the **Heating history** card (**ezGeyser heating history** in the card picker),
