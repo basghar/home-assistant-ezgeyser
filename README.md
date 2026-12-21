@@ -328,47 +328,13 @@ the same local API, which Home Assistant installs with it. Polling uses a read-o
 
 ### Temperature filtering
 
-The tank sensors' readings scatter about 0.2 °C around the real temperature, with single-second jumps of over 1 °C,
-and some geysers report short bursts that are several degrees off. Unfiltered, each sensor stores about 2,600 history
-rows an hour. Choose a mode for each geyser under **Settings > Devices & services > ezGeyser Direct > Configure >
-Temperature filtering**:
-
-| Mode | Top and bottom temperatures |
-|---|---|
-| Off | Every valid reading as it comes. |
-| Standard (default) | A median of the last 5 readings drops one-off jumps, a 10-second average removes the scatter, and the value changes only once the average moves 0.2 °C. |
-| Enhanced | Standard, after holding a jump of 2 °C or more from the last 30 seconds until it lasts 5 readings. |
-| Aggressive | Standard, after holding a jump of 1.5 °C or more until it lasts 8 readings. |
-
-- Standard brings each sensor down to about 5 to 15 history rows an hour while the water cools or sits idle, and a
-  few a minute while it heats. A real change shows within about 30 seconds.
-- Enhanced and Aggressive delay a real jump by 4 or 7 seconds; a burst longer than that still passes. Use Enhanced
-  for a geyser with erratic readings.
-- A sensor fault shows at once. After 30 seconds without a reading (3 seconds for the jump check), filtering
-  starts over, as it does when you change the mode.
-- For the unfiltered reading every second, enable **Temperature top raw** or **Temperature bottom raw** (**Settings >
-  Devices > your geyser > entities not shown**), at the full history cost.
+Choose how quickly each geyser's displayed temperatures respond to sudden changes.
+[Compare filtering modes and see worked examples](https://github.com/basghar/pyezgeyser/blob/main/docs/TEMPERATURE_SMOOTHING.md).
 
 ### Temperature variations
 
-Under **Diagnostics**, each probe has a variation sensor. Its state is the largest qualifying
-swing in the last 24 hours, or zero if there are none. All four filtering modes use the same incoming
-readings for detection, including when the raw entities are disabled.
-
-A swing is the highest minus the lowest reading within 60 seconds of the same disturbance.
-For example, 33 → 29 → 30.8 °C gives one 4 °C dip. The sensor shows the three largest distinct
-swings of at least 2 °C in its `top_1`, `top_2` and `top_3` attributes as they occur. Each includes
-local timestamps, the sequence, time between extremes, filter decision, display effect and any
-observed burner or element transitions. Changes in equipment state provide timing context.
-
-The counts include spikes, dips, sensor dropouts, sustained noise and smaller outlier rejections.
-One incident can carry several flags. Two readings rejected during one spike add one incident and two
-rejected samples. A network timeout supplies no sample. A reading hidden by the median alone adds
-zero rejected samples.
-
-The integration saves compact summaries across restarts. An incident expires 24 hours after it ends,
-and the next largest eligible incident moves up. The detailed ranked attributes are excluded from
-Recorder history. The numeric state and counts follow your Recorder settings.
+Under **Diagnostics**, inspect the three largest swings and incident counts for each probe over the past 24 hours.
+[Read the temperature anomaly report](https://github.com/basghar/pyezgeyser/blob/main/docs/TEMPERATURE_ANOMALIES.md).
 
 ### Wi-Fi history
 
