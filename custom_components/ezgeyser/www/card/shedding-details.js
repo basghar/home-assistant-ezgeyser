@@ -6,6 +6,7 @@ import { clockTime, displayZone } from './schedule.js';
 import {
   NO_TIMELINE,
   OUTCOME_LABELS,
+  SECONDS_BELOW,
   WHOLE_DAY,
   calendarDay,
   clip,
@@ -21,10 +22,12 @@ import {
   minutesIn,
   overlap,
   percent,
+  secondsDuration,
   shortDuration,
   shortTime as short,
   shownMinutes,
   spokenDuration,
+  spokenSeconds,
   summary,
   timeRange,
   totalMs,
@@ -40,11 +43,16 @@ export const MAX_DAYS = 31;
 // Episodes listed before "Show all N episodes"; fewer in the narrow layout.
 export const EPISODES_SHOWN = 9;
 export const EPISODES_SHOWN_NARROW = 5;
-// The zoom window snaps to this many minutes, and is never shorter than ZOOM_MIN.
+// Schedule windows in the Show menu snap outwards to this many minutes.
 export const ZOOM_STEP = 5;
-export const ZOOM_MIN = 30;
+// The zoom window follows a drag exactly, never snapped, and is never shorter than a second.
+export const ZOOM_MIN = 1 / 60;
 // A press this close to an end of the zoom window, in pixels, grabs that end.
 export const ZOOM_EDGE = 9;
+// The zoom bar draws a window at least this many pixels wide, centred on where it is, so a short one can still be seen
+// and grabbed. Under ZOOM_SMALL minutes its handles sit just outside it.
+export const ZOOM_DRAWN = 12;
+export const ZOOM_SMALL = 60;
 // More days than this scroll inside a box this many days tall.
 export const SCROLL_DAYS = 7;
 
@@ -131,14 +139,16 @@ export function historyStart(series, requestStartMs) {
 // The zoom window
 
 const clamp = (value, lo, hi) => Math.min(Math.max(value, lo), hi);
-const snap = (minutes) => clamp(Math.round(minutes / ZOOM_STEP) * ZOOM_STEP, 0, DAY_MINUTES);
 const isWhole = (zoom) => zoom.from <= 0 && zoom.to >= DAY_MINUTES;
-// A usable zoom window: inside the day and at least ZOOM_MIN long; anything else is the whole day.
+// A usable zoom window: inside the day and at least ZOOM_MIN long; anything else is the whole day. Its ends can be
+// any time, not only whole minutes.
 function zoomOf(zoom) {
-  const from = clamp(Math.round(zoom?.from ?? 0), 0, DAY_MINUTES);
-  const to = clamp(Math.round(zoom?.to ?? DAY_MINUTES), 0, DAY_MINUTES);
+  const from = clamp(zoom?.from ?? 0, 0, DAY_MINUTES);
+  const to = clamp(zoom?.to ?? DAY_MINUTES, 0, DAY_MINUTES);
   return to - from >= ZOOM_MIN ? { from, to } : { ...WHOLE_DAY };
 }
+// The minute of the day at `x` on the zoom bar, `width` px wide.
+const barMinute = (x, width) => clamp((x / width) * DAY_MINUTES, 0, DAY_MINUTES);
 // A window moved to start at `from`, kept inside the day at the same length.
 function moved(zoom, from) {
   const length = zoom.to - zoom.from;
@@ -153,33 +163,40 @@ function atLeast(from, to, forward) {
 }
 
 /**
- * A press on the zoom bar (the whole day, `width` pixels wide), `x` pixels from its left end. Within ZOOM_EDGE of an
- * end of the window it resizes from the other end; inside a zoomed window it moves the window; anywhere else it starts a
- * new window anchored there, which shows nothing until it is ZOOM_MIN long.
+ * A press on the zoom bar (the whole day, `width` pixels wide), `x` pixels from its left end. The window is where the
+ * bar draws it: at least ZOOM_DRAWN px wide, centred on its place. Within ZOOM_EDGE of an end it resizes from the other
+ * end, and inside a zoomed window it moves the window; a window too narrow for both moves from inside and resizes from
+ * just outside. Anywhere else it starts a new window anchored there, which shows nothing until the drag has moved
+ * SELECT_PX. An end is held where it was grabbed (`grab`, in minutes), so it never jumps to the pointer.
  */
 export function zoomDrag(zoom, x, width) {
   const current = zoomOf(zoom);
-  const minute = snap((x / width) * DAY_MINUTES);
-  const left = (current.from / DAY_MINUTES) * width;
-  const right = (current.to / DAY_MINUTES) * width;
-  if (Math.abs(x - left) <= ZOOM_EDGE) return { mode: 'edge', anchor: current.to };
-  if (Math.abs(x - right) <= ZOOM_EDGE) return { mode: 'edge', anchor: current.from };
-  if (x > left && x < right && !isWhole(current)) {
-    return { mode: 'move', offset: minute - current.from, length: current.to - current.from };
+  const minute = barMinute(x, width);
+  const centre = ((current.from + current.to) / 2 / DAY_MINUTES) * width;
+  const half = Math.max(ZOOM_DRAWN / 2, ((current.to - current.from) / DAY_MINUTES) * (width / 2));
+  const [left, right] = [centre - half, centre + half];
+  const edge = (anchor, end) => ({ mode: 'edge', anchor, grab: minute - end });
+  const move = { mode: 'move', offset: minute - current.from, length: current.to - current.from };
+  if (!isWhole(current) && right - left < 3 * ZOOM_EDGE) {
+    if (x >= left && x <= right) return move;
+    if (x >= left - ZOOM_EDGE && x < left) return edge(current.to, current.from);
+    if (x > right && x <= right + ZOOM_EDGE) return edge(current.from, current.to);
+  } else {
+    if (Math.abs(x - left) <= ZOOM_EDGE) return edge(current.to, current.from);
+    if (Math.abs(x - right) <= ZOOM_EDGE) return edge(current.from, current.to);
+    if (x > left && x < right && !isWhole(current)) return move;
   }
-  return { mode: 'edge', anchor: minute, fresh: true };
+  return { mode: 'edge', anchor: minute, grab: 0, x, fresh: true };
 }
 
-// The window as the drag reaches `x`: snapped to ZOOM_STEP, inside the day, at least ZOOM_MIN long; null while a new
-// window is still shorter than that (the window shown stays as it was).
+// The window as the drag reaches `x`: exactly where it is dragged, inside the day and at least ZOOM_MIN long; null
+// while a new window's drag is still under SELECT_PX (the window shown stays as it was).
 export function zoomDragTo(drag, x, width) {
-  const minute = snap((x / width) * DAY_MINUTES);
+  const minute = barMinute(x, width);
   if (drag.mode === 'move') return moved({ from: 0, to: drag.length }, minute - drag.offset);
-  const from = Math.min(drag.anchor, minute);
-  const to = Math.max(drag.anchor, minute);
-  if (to - from >= ZOOM_MIN) return { from, to };
-  if (drag.fresh) return null;
-  return atLeast(from, to, minute >= drag.anchor);
+  if (drag.fresh && Math.abs(x - drag.x) < SELECT_PX) return null;
+  const at = clamp(minute - (drag.grab ?? 0), 0, DAY_MINUTES);
+  return atLeast(Math.min(drag.anchor, at), Math.max(drag.anchor, at), at >= drag.anchor);
 }
 
 /**
@@ -215,25 +232,24 @@ export function stripMinute(x, width, zoom) {
   return clamp(current.from + (x / width) * (current.to - current.from), current.from, current.to);
 }
 
-// The window a drag across the strips selects, from the minute pressed (`anchor`) to the one reached: snapped to
-// ZOOM_STEP and at least ZOOM_MIN long, grown the way the drag went. Releasing it zooms to just this.
+// The window a drag across the strips selects, from the minute pressed (`anchor`) to the one reached, exactly, never
+// snapped (at least ZOOM_MIN long, grown the way the drag went). Releasing it zooms to just this.
 export function stripSelection(anchor, minute) {
-  return atLeast(snap(Math.min(anchor, minute)), snap(Math.max(anchor, minute)), minute >= anchor);
+  return atLeast(Math.min(anchor, minute), Math.max(anchor, minute), minute >= anchor);
 }
 
 // The selection as drawn over strips showing `zoom`: its place as percentages of the strip (cut to it), and its label,
-// '5:10 – 7:20 AM · 2 h 10 m'.
+// '5:10 – 7:20 AM · 2 h 10 m', or to the second when short: '10:05:20 – 10:07:40 AM · 2 m 20 s'.
 export function selectionView(selection, zoom, hass) {
   const current = zoomOf(zoom);
   const at = (minutes) => clamp(((minutes - current.from) / (current.to - current.from)) * 100, 0, 100);
   const left = at(selection.from);
   const right = at(selection.to);
-  const lang = hass.locale?.language || 'en';
   return {
     left: percent(left),
     width: percent(right - left),
     centre: percent((left + right) / 2),
-    label: `${zoomRange(selection, hass)} · ${shortDuration(selection.to - selection.from, lang)}`,
+    label: `${zoomRange(selection, hass)} · ${zoomLength(selection, hass.locale?.language || 'en')}`,
   };
 }
 
@@ -242,45 +258,76 @@ export function selectionView(selection, zoom, hass) {
 // Whether the clock adds a word (AM/PM) after the time.
 const hasPeriod = (time) => /\d\D+$/.test(time);
 
-// '5 – 7 AM', '11 AM – 1:30 PM'; a window to midnight says both ends in full ('10 PM – 12 AM').
+// Whether a part of the day is shown to the second.
+const inSeconds = (zoom) => zoom.to - zoom.from < SECONDS_BELOW;
+
+// '5 – 7 AM', '11 AM – 1:30 PM', to the nearest minute; a short window to the second ('10:05:20 – 10:07:40 AM')
+// unless both its ends are whole minutes. A window to midnight says both ends in full ('10 PM – 12 AM').
 function zoomRange(zoom, hass) {
-  const from = short(dayTime(zoom.from, hass));
-  const to = short(dayTime(zoom.to, hass));
+  const whole = (minutes) => Math.round(minutes * 60) % 60 === 0;
+  const seconds = inSeconds(zoom) && !(whole(zoom.from) && whole(zoom.to));
+  const time = (minutes) => (seconds ? dayTime(minutes, hass, true) : short(dayTime(minutes, hass)));
+  const [from, to] = [time(zoom.from), time(zoom.to)];
   return zoom.to >= DAY_MINUTES ? `${from} – ${to}` : joinTimes(from, to);
 }
+
+// A window's length: '2 h 10 m', or to the second when short: '2 m 20 s', '40 s', '3 min'.
+const zoomLength = (zoom, lang) =>
+  inSeconds(zoom) ? secondsDuration(zoom.to - zoom.from, lang) : shortDuration(zoom.to - zoom.from, lang);
+
+// The same, for screen readers: '2 minutes 20 seconds'.
+const spokenLength = (zoom) =>
+  inSeconds(zoom) ? spokenSeconds(zoom.to - zoom.from) : spokenDuration(zoom.to - zoom.from);
 
 // The same for two moments: '6 – 9 PM'.
 const clockRange = (from, to, hass) =>
   joinTimes(short(clockTime(new Date(from), hass)), short(clockTime(new Date(to), hass)));
 
-// An axis label: the hour as '6 AM' (noon as 'Noon'), other marks without AM/PM ('5:15'); a 24-hour clock in full.
-function axisLabel(minutes, hass) {
-  const time = dayTime(minutes, hass);
+// An axis label, a mark `second` seconds after midnight: the hour as '6 AM' (noon as 'Noon'), other marks without
+// AM/PM ('5:15', and '5:15:30' between minutes); a 24-hour clock in full.
+function axisLabel(second, hass) {
+  const minutes = second / 60;
+  const time = dayTime(minutes, hass, second % 60 !== 0);
   if (!hasPeriod(time)) return time;
-  if (minutes % 60) return time.match(/^(.*\d)\D+$/)[1];
+  if (second % 3600) return time.match(/^(.*\d)\D+$/)[1];
   return minutes === 12 * 60 ? 'Noon' : short(time);
 }
 
+// The marks' spacing and the labelled ones', in seconds, by the window's length in minutes: closer together the
+// shorter the window, down to a second.
+const AXIS_STEPS = [
+  [720, 10800, 21600],
+  [360, 3600, 7200],
+  [150, 1800, 3600],
+  [60, 900, 1800],
+  [SECONDS_BELOW, 300, 900],
+  [5, 60, 300],
+  [2, 30, 60],
+  [1, 15, 30],
+  [0.4, 5, 15],
+  [0, 1, 5],
+];
+
 // The time axis and the grid for a zoom window: marks closer together the shorter the window; the narrow layout labels
-// only every other one or so (`wide: true` are the ones it keeps).
+// only every other one or so (`wide: true` are the ones it keeps). Marks are whole seconds.
 function axisMarks(zoom, hass) {
   const length = zoom.to - zoom.from;
-  const [step, labelStep] =
-    length > 720 ? [180, 360] : length > 360 ? [60, 120] : length > 150 ? [30, 60] : length > 60 ? [15, 30] : [5, 15];
+  const [, step, labelStep] = AXIS_STEPS.find(([longer]) => length > longer) ?? AXIS_STEPS[AXIS_STEPS.length - 1];
+  const [from, to] = [zoom.from * 60, zoom.to * 60];
   const marks = [];
-  for (let m = Math.ceil(zoom.from / step) * step; m <= zoom.to; m += step) marks.push(m);
-  const at = (m) => ((m - zoom.from) / length) * 100;
+  for (let s = Math.ceil(from / step - 1e-9) * step; s <= to + 1e-9; s += step) marks.push(s);
+  const at = (s) => ((s - from) / (to - from)) * 100;
   return {
-    axis: marks.map((m) => {
-      const p = at(m);
+    axis: marks.map((s) => {
+      const p = at(s);
       return {
         left: percent(p),
         shift: p < 2 ? '0' : p > 98 ? '-100%' : '-50%',
-        label: axisLabel(m, hass),
-        wide: m % labelStep === 0,
+        label: axisLabel(s, hass),
+        wide: s % labelStep === 0,
       };
     }),
-    grid: marks.filter((m) => m > zoom.from && m < zoom.to).map((m) => ({ left: percent(at(m)) })),
+    grid: marks.filter((s) => s > from && s < to).map((s) => ({ left: percent(at(s)) })),
   };
 }
 
@@ -479,20 +526,20 @@ function triesTile(episodes, number) {
 }
 
 // The sentence beside "By day": how many of the shown days waited for gas in the zoom window, and how long on average.
-function summarySentence(rows, zoomed, f) {
+function summarySentence(rows, zoom, f) {
   if (!rows.length) return null;
+  const zoomed = !isWhole(zoom);
+  const length = (m) => (inSeconds(zoom) ? secondsDuration(m, f.lang) : shortDuration(m, f.lang));
   const late = rows.filter((r) => r.minutes.wait > 0);
   const inThis = zoomed ? ' in this window' : '';
   const average = late.length ? late.reduce((sum, r) => sum + r.minutes.wait, 0) / late.length : 0;
   if (rows.length === 1) {
     const day = rows[0].today ? 'today' : `on ${rows[0].date}`;
-    return late.length
-      ? `Waited ${shortDuration(average, f.lang)} for gas${inThis} ${day}`
-      : `No waiting for gas${inThis} ${day}`;
+    return late.length ? `Waited ${length(average)} for gas${inThis} ${day}` : `No waiting for gas${inThis} ${day}`;
   }
   if (!late.length) return `No waiting for gas${inThis}`;
   const days = `${f.number.format(late.length)} of ${f.number.format(rows.length)} days`;
-  return `Waited for gas on ${days}${inThis} · ${shortDuration(average, f.lang)} on average`;
+  return `Waited for gas on ${days}${inThis} · ${length(average)} on average`;
 }
 
 /**
@@ -546,7 +593,7 @@ export function detailsView({
     empty: null,
     ongoing: inRange.some((e) => e.outcome === 'ongoing'),
     tiles: [],
-    summary: summarySentence(rows, zoomed, f),
+    summary: summarySentence(rows, zoom, f),
     days: rows,
     noHistory: days.length > 0 && days.length < windows.length ? `No history before ${f.date(historyDay)}` : null,
     scrolling: rows.length > SCROLL_DAYS,
@@ -558,12 +605,17 @@ export function detailsView({
       from: zoom.from,
       to: zoom.to,
       zoomed,
-      label: zoomed ? `${zoomText} · ${shortDuration(zoom.to - zoom.from, f.lang)}` : 'Whole day',
+      label: zoomed ? `${zoomText} · ${zoomLength(zoom, f.lang)}` : 'Whole day',
       short: zoomed ? zoomText : 'Whole day',
       left: percent((zoom.from / DAY_MINUTES) * 100),
       width: percent(((zoom.to - zoom.from) / DAY_MINUTES) * 100),
       right: percent((zoom.to / DAY_MINUTES) * 100),
-      valueText: zoomed ? `${zoomText}, ${spokenDuration(zoom.to - zoom.from)}` : 'Whole day',
+      // The window as the bar draws it: at least ZOOM_DRAWN px wide, centred on its place.
+      centre: percent(((zoom.from + zoom.to) / 2 / DAY_MINUTES) * 100),
+      half: percent(((zoom.to - zoom.from) / 2 / DAY_MINUTES) * 100),
+      small: zoomed && zoom.to - zoom.from < ZOOM_SMALL,
+      valueNow: Math.round(zoom.from),
+      valueText: zoomed ? `${zoomText}, ${spokenLength(zoom)}` : 'Whole day',
     },
     axis,
     grid,

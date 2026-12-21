@@ -1018,6 +1018,10 @@ test('the pointed time: to 5 minutes where a pixel is over 2 minutes (always on 
   assert.equal(pointerMinute(415, 400, { from: 1080, to: 1260 }), 1260);
   assert.equal(pointerMinute(-3, 310), 0);
   assert.equal(pointerMinute(320, 310), 1440);
+  // A zoom under 15 minutes: to the second.
+  assert.equal(pointerMinute(250, 600, { from: 600, to: 610 }) * 60, 36250);
+  assert.equal(pointerMinute(251, 600, { from: 600, to: 610 }) * 60, 36251);
+  assert.equal(pointerMinute(250, 600, { from: 600, to: 615 }), 606);
 });
 
 test('3 px of slack in milliseconds, at the strip width and the zoom', () => {
@@ -1175,6 +1179,13 @@ test('the pointer view: the day as its strip names it, the time, the line on the
     ['1:30 – 3 PM', '2:20 – 2:50 PM · 30 min · 3 failed tries'],
   );
   assert.equal(zoomed.flip, false);
+  // That zoom is under 15 minutes, so the head says the second.
+  const fine = pointView({
+    ...base,
+    zoom: { from: 865, to: 875 },
+    point: { day: String(DAYS[1].start), minute: 870.75 },
+  });
+  assert.equal(plain(fine.head), 'Mon 7 · 2:30:45 PM');
   const today = pointView({ ...base, point: { day: String(DAYS[0].start), minute: 0 } });
   assert.deepEqual([plain(today.head), today.at, today.rows], ['Today · 12:00 AM', '0.00%', []]);
   assert.equal(pointView({ ...base, point: { day: '0', minute: 0 } }), null);

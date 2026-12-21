@@ -239,7 +239,8 @@ it takes a whole section's width.
   strip shows the bottom reading at that time whenever available, even with **Top** or **None** selected.
 - **Zoom:** **Show** picks the whole day or one of the schedule or timer windows in the range. Or drag across the
   strips with a mouse to select a time window, or drag the zoom bar under them: its ends to resize, its middle to move;
-  the arrow keys work too. The strips, the day figures, the summary and the episode list follow it.
+  the arrow keys work too. Drags follow the mouse exactly, down to a second; windows under 15 minutes show seconds. The
+  strips, the day figures, the summary and the episode list follow it.
 - **Load shedding episodes:** newest first. Tap one to see the schedule or timer it fell in, when electric took over,
   and when each try failed and the flame lit.
 

@@ -6,7 +6,7 @@
 // the stylesheet's, from the window's width.
 import { html } from '../html.js';
 import { HEAT_GLYPHS, PATHS } from '../icons.js';
-import { EPISODES_SHOWN, EPISODES_SHOWN_NARROW } from '../shedding-details.js';
+import { EPISODES_SHOWN, EPISODES_SHOWN_NARROW, ZOOM_DRAWN } from '../shedding-details.js';
 import {
   CHEVRON_RIGHT,
   WAITING_SWATCH,
@@ -248,7 +248,8 @@ const miniBar = (kind) => (b) =>
   html`<span class="${kind}" style="left: ${b.left};${b.width ? ` width: ${b.width};` : ''} opacity: ${b.opacity}"></span>`;
 
 // The zoom bar: the whole day, with the shown days' schedules, heating and waiting shaded in, and the zoom window over
-// it. One slider for the pointer and the keyboard (the card handles both).
+// it, drawn at least ZOOM_DRAWN px wide (with its handles outside it while `small`). One slider for the pointer and the
+// keyboard (the card handles both).
 const zoomBar = ({ zoom, mini }) => html`
   <div class="zoom">
     <div class="zoom-head">
@@ -258,14 +259,16 @@ const zoomBar = ({ zoom, mini }) => html`
     </div>
     <div class="gutter">
       <div class="zoom-bar" role="slider" tabindex="0" data-zoom-bar data-key="zoom-bar" aria-label="Time of day shown"
-           aria-valuemin="0" aria-valuemax="1440" aria-valuenow="${zoom.from}" aria-valuetext="${zoom.valueText}">
+           aria-valuemin="0" aria-valuemax="1440" aria-valuenow="${zoom.valueNow}" aria-valuetext="${zoom.valueText}">
         ${mini.schedule.map(miniBar('mini-schedule'))}
         ${mini.heat.map(miniBar('mini-heat'))}
         ${mini.wait.map(miniBar('mini-wait'))}
         <span class="zoom-shade" style="left: 0; width: ${zoom.left}"></span>
         <span class="zoom-shade" style="left: ${zoom.right}; right: 0"></span>
-        <span class="zoom-window" style="left: ${zoom.left}; width: ${zoom.width}"><span
-              class="zoom-handle start"></span><span class="zoom-handle end"></span></span>
+        <span class="zoom-window${zoom.small ? ' small' : ''}" style="left: calc(${zoom.centre} - max(${
+          ZOOM_DRAWN / 2
+        }px, ${zoom.half})); width: max(${ZOOM_DRAWN}px, ${zoom.width})"><span class="zoom-handle start"></span><span
+              class="zoom-handle end"></span></span>
       </div>
       <div class="zoom-axis" aria-hidden="true">
         <span class="axis-start">12 AM</span>

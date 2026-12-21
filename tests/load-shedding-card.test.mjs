@@ -289,8 +289,7 @@ test('registers the element and its card picker entry', () => {
     {
       type: 'ezgeyser-load-shedding-card',
       name: 'ezGeyser heating history',
-      description:
-        'Heating, schedules, tank temperature and gas load shedding of one geyser over the last 3 days.',
+      description: 'Heating, schedules, tank temperature and gas load shedding of one geyser over the last 3 days.',
       documentationURL: 'https://github.com/basghar/home-assistant-ezgeyser#heating-history-card',
       preview: true,
     },
@@ -705,7 +704,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   assert.match(byDay, /<span class="mini-heat" style="left: [\d.]+%; opacity: [\d.]+"><\/span>/);
   assert.match(
     byDay,
-    /<span class="zoom-window" style="left: 0\.00%; width: 100\.00%"><span class="zoom-handle start"><\/span><span class="zoom-handle end"><\/span><\/span><\/div><div class="zoom-axis" aria-hidden="true"><span class="axis-start">12 AM<\/span>/,
+    /<span class="zoom-window" style="left: calc\(50\.00% - max\(6px, 50\.00%\)\); width: max\(12px, 100\.00%\)"><span class="zoom-handle start"><\/span><span class="zoom-handle end"><\/span><\/span><\/div><div class="zoom-axis" aria-hidden="true"><span class="axis-start">12 AM<\/span>/,
   );
   // Episodes: newest first, no zoom chip on the whole day.
   const list = content.split('<section class="episode-list" aria-labelledby="episodes-title">')[1];
@@ -1098,7 +1097,10 @@ test('the Show menu: opens as a listbox of grouped windows, a pick zooms and clo
   );
   assert.match(content, /<div class="zoom-label">10 – 11:30 PM · 1 h 30 m<\/div>/);
   assert.match(content, /aria-valuenow="1320" aria-valuetext="[^"]+"/);
-  assert.match(content, /<span class="zoom-window" style="left: 91\.67%; width: 6\.25%">/);
+  assert.match(
+    content,
+    /<span class="zoom-window" style="left: calc\(94\.79% - max\(6px, 3\.13%\)\); width: max\(12px, 6\.25%\)">/,
+  );
   // Monday's waiting inside the window, and the episodes in it only, under the zoom chip.
   assert.match(
     content,
@@ -1156,10 +1158,11 @@ function withBar(t, width = 720) {
   return { pointer, key };
 }
 
+// The zoom window's ends to the minute, from the shading either side of it on the bar.
 const zoomOf = (content) => {
-  const window = /<span class="zoom-window" style="left: ([\d.]+)%; width: ([\d.]+)%">/.exec(content);
-  const from = Math.round((Number(window[1]) / 100) * 1440);
-  return [from, from + Math.round((Number(window[2]) / 100) * 1440)];
+  const from = /<span class="zoom-shade" style="left: 0; width: ([\d.]+)%">/.exec(content)[1];
+  const to = /<span class="zoom-shade" style="left: ([\d.]+)%; right: 0">/.exec(content)[1];
+  return [from, to].map((p) => Math.round((Number(p) / 100) * 1440));
 };
 
 test('the zoom bar: drag an end to resize, the middle to move, elsewhere for a new window; the pointer stays captured', async () => {
@@ -1169,23 +1172,23 @@ test('the zoom bar: drag an end to resize, the middle to move, elsewhere for a n
   const zoom = () => zoomOf(t.content());
   // The bar is focused (the card puts focus back on it after each write of the content).
   t.card.shadowRoot.activeElement = { dataset: { key: 'zoom-bar' } };
-  // A new window: nothing until it is 30 minutes long, then snapped to 5 minutes.
+  // A new window: nothing until the drag has moved 4 px, then exactly where it is dragged, never snapped.
   const down = pointer('pointerdown', 300);
   assert.equal(down.prevented, true);
   assert.equal(t.focusedBar, true);
   assert.equal(t.card.window.captured, 7, 'the window, which stays, captures the pointer');
   const writes = t.card.content.writes;
-  pointer('pointermove', 320);
+  pointer('pointermove', 305);
   assert.deepEqual(zoom(), [0, 1440]);
   assert.equal(t.card.content.writes, writes);
   pointer('pointermove', 421);
-  assert.deepEqual(zoom(), [300, 420]);
+  assert.deepEqual(zoom(), [300, 421]);
   assert.equal(t.card.content.focused, '[data-key="zoom-bar"]');
-  assert.match(t.content(), /<div class="zoom-label">5 – 7 AM · 2 h<\/div>/);
-  assert.match(t.content(), /<span class="select-kind">Custom<\/span><span class="select-label">5 – 7 AM<\/span>/);
+  assert.match(t.content(), /<div class="zoom-label">5 – 7:01 AM · 2 h 1 m<\/div>/);
+  assert.match(t.content(), /<span class="select-kind">Custom<\/span><span class="select-label">5 – 7:01 AM<\/span>/);
   assert.match(
     t.content(),
-    /<span class="zoom-shade" style="left: 0; width: 20\.83%"><\/span><span class="zoom-shade" style="left: 29\.17%; right: 0"><\/span>/,
+    /<span class="zoom-shade" style="left: 0; width: 20\.83%"><\/span><span class="zoom-shade" style="left: 29\.24%; right: 0"><\/span>/,
   );
   // The minute's re-render in the middle of a drag keeps it going.
   mock.timers.tick(60 * 1000);
@@ -1202,19 +1205,26 @@ test('the zoom bar: drag an end to resize, the middle to move, elsewhere for a n
   pointer('pointermove', 420);
   pointer('pointerup', 420);
   assert.deepEqual(zoom(), [360, 510]);
-  // At an end (within 9 px): resizes it from the other end, never under 30 minutes.
+  // At an end (within 9 px): resizes it from the other end, the end following the drag from where it was grabbed, with
+  // no minimum but a second.
   pointer('pointerdown', 512);
   pointer('pointermove', 600);
   pointer('lostpointercapture', 600);
-  assert.deepEqual(zoom(), [360, 600]);
+  assert.deepEqual(zoom(), [360, 598]);
   pointer('pointerdown', 600);
   pointer('pointermove', 370);
   pointer('pointercancel', 370);
-  assert.deepEqual(zoom(), [360, 390]);
+  assert.deepEqual(zoom(), [360, 368]);
+  assert.match(t.content(), /<div class="zoom-label">6 – 6:08 AM · 8 min<\/div>/);
+  // Short: drawn 12 px wide with its handles outside it.
+  assert.match(
+    t.content(),
+    /<span class="zoom-window small" style="left: calc\(25\.28% - max\(6px, 0\.28%\)\); width: max\(12px, 0\.56%\)">/,
+  );
   // Not the main button, or not on the bar: no drag.
   pointer('pointerdown', 900, { button: 2 });
   pointer('pointermove', 1200, { button: 2 });
-  assert.deepEqual(zoom(), [360, 390]);
+  assert.deepEqual(zoom(), [360, 368]);
   t.card.window.listeners.pointerdown({ pointerId: 9, button: 0, clientX: 300, target: { closest: () => null } });
   assert.equal(t.card.window.captured, null);
 });
@@ -1641,47 +1651,50 @@ test('dragging across the history strips selects part of the day; release zooms 
   assert.equal(t.card.window.captured, null);
   point('pointerup', MON, 603);
   assert.deepEqual(zoom(), [0, 1440]);
-  // Past 4 px the window captures the pointer and every strip shades the selection, snapped to 5 minutes, with its
-  // times above the pressed strip only; the pointer goes.
+  // Past 4 px the window captures the pointer and every strip shades the selection, exactly as dragged, never snapped,
+  // with its times above the pressed strip only; the pointer goes.
   point('pointerdown', MON, 362);
   point('pointermove', MON, 400);
   assert.equal(t.card.window.captured, 4);
   assert.doesNotMatch(all(), /point-popup/);
-  assert.equal(count(all(), /class="selection-band" style="left: 25\.00%; width: 2\.78%"/g), 4);
+  assert.equal(count(all(), /class="selection-band" style="left: 25\.14%; width: 2\.64%"/g), 4);
   assert.equal(count(all(), /class="selection-label"/g), 1);
-  assert.match(boxes()[MON].html, /class="selection-label"[^>]*>6 – 6:40 AM · 40 min<\/span>/);
-  // Backwards past the press, and off the strip (the captured pointer has no strip under it): still the drag's.
+  assert.match(boxes()[MON].html, /class="selection-label"[^>]*>6:02 – 6:40 AM · 38 min<\/span>/);
+  // The same place again draws nothing new.
   const writes = boxes()[MON].writes;
-  point('pointermove', MON, 401);
-  assert.equal(boxes()[MON].writes, writes, 'redrawn only when the snapped window changes');
+  point('pointermove', MON, 400);
+  assert.equal(boxes()[MON].writes, writes);
+  // Backwards past the press, and off the strip (the captured pointer has no strip under it): still the drag's.
   point('pointermove', null, 241);
-  assert.match(boxes()[MON].html, />4 – 6 AM · 2 h<\/span>/);
-  // Shorter than 30 minutes grows the way the drag went.
+  assert.match(boxes()[MON].html, />4:01 – 6:02 AM · 2 h 1 m<\/span>/);
+  // No minimum: under 15 minutes the label goes to the second, unless both ends are whole minutes.
   point('pointermove', null, 350);
-  assert.match(boxes()[MON].html, />5:30 – 6 AM · 30 min<\/span>/);
+  assert.match(boxes()[MON].html, />5:50 – 6:02 AM · 12 min<\/span>/);
+  point('pointermove', null, 361.5);
+  assert.match(boxes()[MON].html, />6:01:30 – 6:02:00 AM · 30 s<\/span>/);
   // Release: zoomed to the selection; the capture and the shading go.
   point('pointermove', null, 241);
   point('pointerup', null, 241);
-  assert.deepEqual(zoom(), [240, 360]);
+  assert.deepEqual(zoom(), [241, 362]);
   assert.equal(t.card.window.captured, null);
   assert.doesNotMatch(all(), /selection-band/);
-  // In the zoom the strip shows 2 hours: 1440 px from 4 AM, so 6 px a minute.
-  point('pointerdown', MON, (30 / 120) * 1440);
-  point('pointermove', MON, (90 / 120) * 1440);
-  assert.match(boxes()[MON].html, />4:30 – 5:30 AM · 1 h<\/span>/);
+  // In the zoom the strip shows 121 minutes from 4:01 AM across 1440 px.
+  point('pointerdown', MON, (30 / 121) * 1440);
+  point('pointermove', MON, (90 / 121) * 1440);
+  assert.match(boxes()[MON].html, />4:31 – 5:31 AM · 1 h<\/span>/);
   // Escape cancels it, without closing the window; release then does nothing.
   const escape = { key: 'Escape', prevented: false, preventDefault: () => (escape.prevented = true), target: {} };
   t.card.window.listeners.keydown(escape);
   assert.equal(escape.prevented, true);
   assert.doesNotMatch(all(), /selection-band/);
   assert.equal(t.card.window.captured, null);
-  point('pointerup', MON, (90 / 120) * 1440);
-  assert.deepEqual(zoom(), [240, 360]);
+  point('pointerup', MON, (90 / 121) * 1440);
+  assert.deepEqual(zoom(), [241, 362]);
   // A cancelled pointer drops a selection too.
   point('pointerdown', MON, 0);
   point('pointermove', MON, 720);
   point('pointercancel', MON, 720);
-  assert.deepEqual(zoom(), [240, 360]);
+  assert.deepEqual(zoom(), [241, 362]);
   assert.doesNotMatch(all(), /selection-band/);
   // A finger keeps pressing and sliding for the pointer; another button selects nothing.
   point('pointerdown', MON, 0, { pointerType: 'touch' });
@@ -1693,7 +1706,7 @@ test('dragging across the history strips selects part of the day; release zooms 
   point('pointermove', MON, 720, { button: 2 });
   assert.doesNotMatch(all(), /selection-band/);
   point('pointerup', MON, 720, { button: 2 });
-  assert.deepEqual(zoom(), [240, 360]);
+  assert.deepEqual(zoom(), [241, 362]);
 });
 
 test('a finger on the card: the pop-up above it with room for the fingertip, or beside it; never below', async () => {

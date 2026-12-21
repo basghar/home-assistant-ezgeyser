@@ -822,7 +822,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
 
   // A drag on the zoom bar. Each change of the zoom writes the content again, the bar with it, so the window itself
   // (which stays) captures the pointer, and each move measures the bar as it is then. Focus goes to the bar, and the
-  // writes keep it there. Nothing changes on the press itself: a new window shows once it is 30 minutes long.
+  // writes keep it there. Nothing changes on the press itself: a new window shows once the drag has moved SELECT_PX.
   _onDragStart(e) {
     const bar = e.target?.closest?.('[data-zoom-bar]');
     if (!bar || !this._details || e.button > 0) return;
@@ -880,7 +880,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   }
 
   // Past SELECT_PX the drag selects: the window captures the pointer and the selection replaces the pointer on the
-  // strips (selectLayer), drawn again only when the snapped window changes. True while the move belongs to a selection.
+  // strips (selectLayer), drawn again only when the window changes. True while the move belongs to a selection.
   _onSelectMove(e) {
     const select = this._select;
     const details = this._details;

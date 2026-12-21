@@ -830,6 +830,13 @@ dialog.history::backdrop {
 .zoom-handle.end {
   right: -1px;
 }
+/* A short window: the handles just outside it, so they never cover it or each other. */
+.zoom-window.small .zoom-handle.start {
+  left: -9px;
+}
+.zoom-window.small .zoom-handle.end {
+  right: -9px;
+}
 .zoom-axis {
   position: relative;
   flex: none;

@@ -85,7 +85,7 @@ test('the presets, their lengths and the limits', () => {
   assert.deepEqual(PRESET_DAYS, { today: 1, week: 7, month: 30 });
   assert.equal(MAX_DAYS, 31);
   assert.deepEqual([EPISODES_SHOWN, EPISODES_SHOWN_NARROW, SCROLL_DAYS], [9, 5, 7]);
-  assert.deepEqual([ZOOM_STEP, ZOOM_MIN, ZOOM_EDGE], [5, 30, 9]);
+  assert.deepEqual([ZOOM_STEP, ZOOM_MIN * 60, ZOOM_EDGE], [5, 1, 9]);
   assert.deepEqual(WHOLE_DAY, { from: 0, to: 1440 });
 });
 
@@ -309,6 +309,10 @@ test('the week as the design: header, tiles, summary, days and episodes', () => 
     left: '0.00%',
     width: '100.00%',
     right: '100.00%',
+    centre: '50.00%',
+    half: '50.00%',
+    small: false,
+    valueNow: 0,
     valueText: 'Whole day',
   });
   assert.deepEqual(v.menu.kind, '');
@@ -374,6 +378,21 @@ test('the axis and grid follow the zoom window; the narrow layout keeps the wide
   assert.deepEqual(gaps(180), [30, 60, 90, 120, 150]);
   assert.deepEqual(gaps(90), [15, 30, 45, 60, 75]);
   assert.equal(gaps(60).length, 11);
+  // Shorter: over 15 min every 5, over 5 every minute, over 2 every 30 s, over 1 every 15 s, over 24 s every 5 s,
+  // else every second.
+  const seconds = (to) =>
+    axis({ from: 600, to: 600 + to }).grid.map((g) => Math.round((parseFloat(g.left) / 100) * to * 60));
+  assert.deepEqual(seconds(20), [300, 600, 900]);
+  assert.equal(seconds(10).length, 9);
+  assert.deepEqual(seconds(3), [30, 60, 90, 120, 150]);
+  assert.deepEqual(seconds(1.5), [15, 30, 45, 60, 75]);
+  assert.deepEqual(seconds(0.5), [5, 10, 15, 20, 25]);
+  assert.deepEqual(seconds(0.2), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  // Marks between minutes say the seconds; the hour keeps AM/PM.
+  assert.deepEqual(
+    axis({ from: 600, to: 603 }).axis.map((a) => `${a.label}${a.wide ? '*' : ''}`),
+    ['10 AM*', '10:00:30', '10:01*', '10:01:30', '10:02*', '10:02:30', '10:03*'],
+  );
   // A 24-hour clock shows every mark in full.
   const h24 = { ...HASS, locale: { ...HASS.locale, time_format: '24' } };
   assert.deepEqual(
@@ -393,6 +412,10 @@ test('the zoom window follows the per-day figures, the summary and the episode l
     left: '25.00%',
     width: '8.33%',
     right: '33.33%',
+    centre: '29.17%',
+    half: '4.17%',
+    small: false,
+    valueNow: 360,
     valueText: '6 – 8 AM, 2 hours',
   });
   assert.deepEqual(v.tiles, week().tiles);
@@ -407,6 +430,11 @@ test('the zoom window follows the per-day figures, the summary and the episode l
     ['Fri, Dec 4'],
   );
   assert.deepEqual([v.total, v.listNote, v.none], [6, '1 of 6 · newest first', null]);
+  // Under 15 minutes the day figures and the summary go to the second: Friday waited 6:48 – 6:58 AM.
+  const fine = week(WEEK, { zoom: { from: minutes(6, 57.5), to: minutes(7) } });
+  assert.equal(fine.days[4].waited, 'Waited 30 s');
+  assert.match(fine.days[4].spoken, /waited 30 seconds for gas/);
+  assert.equal(fine.summary, 'Waited for gas on 1 of 7 days in this window · 30 s on average');
   // The window picked from the menu: it names the schedule.
   assert.deepEqual([v.menu.kind, v.menu.label, v.menu.swatch], ['Schedule', '6 – 8 AM', 'schedule']);
 
@@ -417,11 +445,18 @@ test('the zoom window follows the per-day figures, the summary and the episode l
   assert.equal(plain(night.none), 'No episodes between 3 – 5 AM.');
   assert.deepEqual([night.menu.kind, plain(night.menu.label), night.menu.swatch], ['Custom', '3 – 5 AM', 'custom']);
 
-  // A window to midnight says both ends; an invalid or too short one is the whole day.
+  // A window to midnight says both ends; an invalid one, or one under a second, is the whole day.
   const late = week(WEEK, { zoom: { from: minutes(22), to: minutes(24) } });
   assert.deepEqual([plain(late.zoom.label), late.episodes.length], ['10 PM – 12 AM · 2 h', 1]);
-  assert.equal(week(WEEK, { zoom: { from: 600, to: 610 } }).zoom.zoomed, false);
+  assert.equal(week(WEEK, { zoom: { from: 600, to: 610 } }).zoom.zoomed, true);
+  assert.equal(week(WEEK, { zoom: { from: 600, to: 600.01 } }).zoom.zoomed, false);
   assert.equal(week(WEEK, { zoom: null }).zoom.zoomed, false);
+  // Under 15 minutes, to the second: the label, the spoken length, the bar's handles outside a small window.
+  const short = week(WEEK, { zoom: { from: 600.5, to: 602.75 } }).zoom;
+  assert.deepEqual(
+    [plain(short.label), short.valueText, short.small, short.valueNow],
+    ['10:00:30 – 10:02:45 AM · 2 m 15 s', '10:00:30 – 10:02:45 AM, 2 minutes 15 seconds', true, 601],
+  );
 });
 
 test('an episode is listed when any part of it, on any shown day, overlaps the window', () => {
@@ -466,8 +501,8 @@ test('the Show menu: whole day, the schedule windows, then the timer windows', (
     // Seen a few seconds late, still 6 – 8 AM; on all seven days.
     ['schedule-360-480', 'schedule', '6 – 8 AM', 'every day', 360, 480, false],
     ['schedule-660-780', 'schedule', '11 AM – 1 PM', 'Sat 5', 660, 780, false],
-    // 20 minutes, widened to 30.
-    ['schedule-960-990', 'schedule', '4 – 4:30 PM', 'Wed 2', 960, 990, false],
+    // 20 minutes: no minimum, so it stays 20.
+    ['schedule-960-980', 'schedule', '4 – 4:20 PM', 'Wed 2', 960, 980, false],
     ['schedule-1260-1320', 'schedule', '9 – 10 PM', '2 days', 1260, 1320, false],
     'Timer windows',
     // The timer running now, widened to the half hour.
@@ -735,49 +770,55 @@ test('the details follow the language, the 24-hour clock and the display zone', 
 
 // Zoom bar dragging and keys
 
-test('a press on the zoom bar resizes from an end, moves the window, or starts a new one', () => {
+test('a press on the zoom bar resizes from an end, moves the window, or starts a new one, never snapped', () => {
   const width = 1440; // a pixel a minute
-  // The whole day: its ends resize it.
+  const z = (from, to) => ({ from, to });
+  // The whole day: its ends resize it, the end held where it was grabbed.
   let drag = zoomDrag(WHOLE_DAY, 5, width);
-  assert.deepEqual(drag, { mode: 'edge', anchor: 1440 });
-  assert.deepEqual(zoomDragTo(drag, 602, width), { from: 600, to: 1440 });
-  // Anywhere else on the whole day: a new window, nothing until it is 30 minutes long, either way.
+  assert.deepEqual(drag, { mode: 'edge', anchor: 1440, grab: 5 });
+  assert.deepEqual(zoomDragTo(drag, 602, width), z(597, 1440));
+  // Anywhere else on the whole day: a new window, once the drag has moved 4 px, either way, exactly where it is.
   drag = zoomDrag(WHOLE_DAY, 702, width);
-  assert.deepEqual(drag, { mode: 'edge', anchor: 700, fresh: true });
-  assert.equal(zoomDragTo(drag, 715, width), null);
-  assert.deepEqual(zoomDragTo(drag, 760, width), { from: 700, to: 760 });
-  assert.deepEqual(zoomDragTo(drag, 641, width), { from: 640, to: 700 });
-  assert.deepEqual(zoomDragTo(drag, 2000, width), { from: 700, to: 1440 }, 'never past midnight');
-  assert.deepEqual(zoomDragTo(drag, -50, width), { from: 0, to: 700 });
+  assert.deepEqual(drag, { mode: 'edge', anchor: 702, grab: 0, x: 702, fresh: true });
+  assert.equal(zoomDragTo(drag, 705, width), null);
+  assert.deepEqual(zoomDragTo(drag, 706, width), z(702, 706));
+  assert.deepEqual(zoomDragTo(drag, 641.5, width), z(641.5, 702));
+  assert.deepEqual(zoomDragTo(drag, 2000, width), z(702, 1440), 'never past midnight');
+  assert.deepEqual(zoomDragTo(drag, -50, width), z(0, 702));
 
-  const set = { from: 600, to: 720 };
-  // Within 9 px of an end: that end moves, kept 30 minutes from the other; past it, it turns around it.
+  const set = z(600, 720);
+  // Within 9 px of an end: that end follows the drag; past the other end, it turns around it; on it, a second long.
   drag = zoomDrag(set, 606, width);
-  assert.deepEqual(drag, { mode: 'edge', anchor: 720 });
-  assert.deepEqual(zoomDragTo(drag, 540, width), { from: 540, to: 720 });
-  assert.deepEqual(zoomDragTo(drag, 700, width), { from: 690, to: 720 });
-  assert.deepEqual(zoomDragTo(drag, 900, width), { from: 720, to: 900 });
+  assert.deepEqual(drag, { mode: 'edge', anchor: 720, grab: 6 });
+  assert.deepEqual(zoomDragTo(drag, 540, width), z(534, 720));
+  assert.deepEqual(zoomDragTo(drag, 900, width), z(720, 894));
+  assert.deepEqual(zoomDragTo(drag, 726, width), z(720, 720 + 1 / 60));
   drag = zoomDrag(set, 729, width);
-  assert.deepEqual(drag, { mode: 'edge', anchor: 600 });
-  assert.deepEqual(zoomDragTo(drag, 610, width), { from: 600, to: 630 });
-  assert.deepEqual(zoomDragTo(drag, 500, width), { from: 500, to: 600 });
-  // At the end of the day, 30 minutes still fit.
-  assert.deepEqual(zoomDragTo(zoomDrag({ from: 1380, to: 1440 }, 1440, width), 1400, width), {
-    from: 1380,
-    to: 1410,
-  });
-  assert.deepEqual(zoomDragTo({ mode: 'edge', anchor: 1440 }, 1430, width), { from: 1410, to: 1440 });
+  assert.deepEqual(drag, { mode: 'edge', anchor: 600, grab: 9 });
+  assert.deepEqual(zoomDragTo(drag, 500, width), z(491, 600));
+  assert.deepEqual(zoomDragTo(zoomDrag(z(1380, 1440), 1440, width), 1400, width), z(1380, 1400));
   // Inside: moves it, kept inside the day.
   drag = zoomDrag(set, 660, width);
   assert.deepEqual(drag, { mode: 'move', offset: 60, length: 120 });
-  assert.deepEqual(zoomDragTo(drag, 702, width), { from: 640, to: 760 });
-  assert.deepEqual(zoomDragTo(drag, 1440, width), { from: 1320, to: 1440 });
-  assert.deepEqual(zoomDragTo(drag, 0, width), { from: 0, to: 120 });
+  assert.deepEqual(zoomDragTo(drag, 702.5, width), z(642.5, 762.5));
+  assert.deepEqual(zoomDragTo(drag, 1440, width), z(1320, 1440));
+  assert.deepEqual(zoomDragTo(drag, 0, width), z(0, 120));
   // Outside: a new window.
-  assert.deepEqual(zoomDrag(set, 300, width), { mode: 'edge', anchor: 300, fresh: true });
+  assert.deepEqual(zoomDrag(set, 300, width), { mode: 'edge', anchor: 300, grab: 0, x: 300, fresh: true });
   // The end zone is pixels, whatever the width.
-  assert.equal(zoomDrag(set, (600 / 1440) * 300 + 9, 300).mode, 'edge');
-  assert.equal(zoomDrag(set, (600 / 1440) * 300 + 10, 300).mode, 'move');
+  assert.equal(zoomDrag(set, (600 / 1440) * 600 + 9, 600).mode, 'edge');
+  assert.equal(zoomDrag(set, (600 / 1440) * 600 + 10, 600).mode, 'move');
+
+  // A minute is drawn 12 px wide, centred on it (594.5 to 606.5 px): inside moves it, 9 px either side resizes it.
+  const minute = z(600, 601);
+  assert.deepEqual(zoomDrag(minute, 603, width), { mode: 'move', offset: 3, length: 1 });
+  drag = zoomDrag(minute, 590, width);
+  assert.deepEqual(drag, { mode: 'edge', anchor: 601, grab: -10 });
+  assert.deepEqual(zoomDragTo(drag, 580, width), z(590, 601));
+  drag = zoomDrag(minute, 610, width);
+  assert.deepEqual(drag, { mode: 'edge', anchor: 600, grab: 9 });
+  assert.deepEqual(zoomDragTo(drag, 620, width), z(600, 611));
+  assert.equal(zoomDrag(minute, 580, width).fresh, true);
 });
 
 test('the keyboard moves, resizes, starts and clears the zoom window', () => {
@@ -803,30 +844,30 @@ test('the keyboard moves, resizes, starts and clears the zoom window', () => {
   assert.deepEqual(zoomKey(z(0, 60), 'ArrowLeft'), z(0, 60));
   assert.deepEqual(zoomKey(set, 'Home'), z(0, 120));
   assert.deepEqual(zoomKey(set, 'End'), z(1320, 1440));
-  // Shift: the end edge, at least 30 minutes long and up to midnight.
+  // Shift: the end edge, at least a second long and up to midnight.
   assert.deepEqual(zoomKey(set, 'ArrowRight', true), z(1230, 1365));
   assert.deepEqual(zoomKey(set, 'ArrowLeft', true), z(1230, 1335));
-  assert.deepEqual(zoomKey(z(600, 640), 'ArrowLeft', true), z(600, 630));
+  assert.deepEqual(zoomKey(z(600, 640), 'ArrowLeft', true), z(600, 625));
+  assert.deepEqual(zoomKey(z(600, 610), 'ArrowLeft', true), z(600, 600 + 1 / 60));
   assert.deepEqual(zoomKey(z(1400, 1440), 'ArrowRight', true), z(1400, 1440));
   // Back to the whole day.
   for (const key of ['Escape', 'Delete', 'Backspace']) assert.deepEqual(zoomKey(set, key), WHOLE_DAY);
   assert.equal(zoomKey(set, 'Enter'), undefined);
 });
 
-test('a drag across the strips: the minute under it in the zoom, snapped and at least 30 minutes', () => {
+test('a drag across the strips: the time under it in the zoom, never snapped, at least a second', () => {
   const z = (from, to) => ({ from, to });
   assert.equal(stripMinute(300, 1440, WHOLE_DAY), 300);
   assert.equal(stripMinute(360, 720, z(600, 720)), 660);
   assert.equal(stripMinute(-40, 720, z(600, 720)), 600, 'kept inside the zoom');
   assert.equal(stripMinute(900, 720, z(600, 720)), 720);
-  // Snapped to 5 minutes, whichever way it went.
-  assert.deepEqual(stripSelection(362, 433), z(360, 435));
-  assert.deepEqual(stripSelection(433, 362), z(360, 435));
-  // Under 30 minutes it grows the way the drag went, inside the day.
-  assert.deepEqual(stripSelection(600, 610), z(600, 630));
-  assert.deepEqual(stripSelection(600, 590), z(570, 600));
-  assert.deepEqual(stripSelection(1435, 1440), z(1410, 1440));
-  assert.deepEqual(stripSelection(5, 0), z(0, 30));
+  assert.equal(stripMinute(300, 1440, z(600, 601)), 600.2083333333334, 'to a fraction of a second');
+  // Exactly what was dragged, whichever way it went.
+  assert.deepEqual(stripSelection(362.4, 433.7), z(362.4, 433.7));
+  assert.deepEqual(stripSelection(433.7, 362.4), z(362.4, 433.7));
+  assert.deepEqual(stripSelection(600, 600.5), z(600, 600.5));
+  // Nothing at all grows to a second, the way the drag went.
+  assert.deepEqual(stripSelection(5, 5), z(5, 5 + 1 / 60));
 });
 
 test('the selection as drawn: its place on the zoomed strip, cut to it, and its times', () => {
@@ -837,6 +878,11 @@ test('the selection as drawn: its place on the zoomed strip, cut to it, and its 
     centre: '27.60%',
     label: '6 – 7:15 AM · 1 h 15 m',
   });
+  // Under 15 minutes, to the second; whole minutes without them.
+  assert.equal(selectionView({ from: 600.5, to: 602.75 }, WHOLE_DAY, hass).label, '10:00:30 – 10:02:45 AM · 2 m 15 s');
+  assert.equal(selectionView({ from: 600, to: 600.75 }, WHOLE_DAY, hass).label, '10:00:00 – 10:00:45 AM · 45 s');
+  assert.equal(selectionView({ from: 600, to: 603 }, WHOLE_DAY, hass).label, '10 – 10:03 AM · 3 min');
+  assert.equal(selectionView({ from: 600.4, to: 615.4 }, WHOLE_DAY, hass).label, '10 – 10:15 AM · 15 min');
   // Grown past the shown window: cut to the strip.
   const view = selectionView({ from: 570, to: 600 }, { from: 580, to: 640 }, hass);
   assert.deepEqual([view.left, view.width], ['0.00%', '33.33%']);

@@ -215,11 +215,17 @@ export function joinTimes(from, to) {
   return `${a && b && a[2] === b[2] ? a[1] : from} – ${to}`;
 }
 
-// A time `minutes` after midnight as the user's clock shows it; both ends of the day are 12 AM.
-export function dayTime(minutes, hass) {
+// A time `minutes` after midnight as the user's clock shows it, to the nearest minute (or second, with `seconds`); both
+// ends of the day are 12 AM.
+export function dayTime(minutes, hass, seconds = false) {
   const utc = { locale: { ...hass.locale, time_zone: 'server' }, config: { time_zone: 'UTC' } };
-  return clockTime(new Date(minutes * MINUTE), utc);
+  const unit = seconds ? SECOND : MINUTE;
+  return clockTime(new Date(Math.round((minutes * MINUTE) / unit) * unit), utc, seconds);
 }
+
+// A part of the day shorter than this many minutes is shown to the second: its times, its length, its time axis and
+// the pointer. Anything longer is shown to the minute.
+export const SECONDS_BELOW = 15;
 
 // A 12-hour time on the hour without its minutes: '5 AM'. A 24-hour time stays as it is.
 export const shortTime = (time) => time.replace(/^(\d{1,2}):00(?=\D)/, '$1');
@@ -404,6 +410,24 @@ export function shortDuration(minutes, lang) {
   return rest ? `${format.format(hours)} h ${format.format(rest)} m` : `${format.format(hours)} h`;
 }
 
+// A duration to the second, for a part of the day shorter than SECONDS_BELOW: '2 m 20 s', '40 s', '3 min'.
+export function secondsDuration(minutes, lang) {
+  const format = new Intl.NumberFormat(lang);
+  const total = minutes > 0 ? Math.max(1, Math.round(minutes * 60)) : 0;
+  const [m, s] = [Math.floor(total / 60), total % 60];
+  if (!m) return `${format.format(s)} s`;
+  return s ? `${format.format(m)} m ${format.format(s)} s` : `${format.format(m)} min`;
+}
+
+// The same, for screen readers: '2 minutes 20 seconds'.
+export function spokenSeconds(minutes) {
+  const words = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  const total = Math.max(1, Math.round(minutes * 60));
+  const [m, s] = [Math.floor(total / 60), total % 60];
+  if (!m) return words(s, 'second');
+  return s ? `${words(m, 'minute')} ${words(s, 'second')}` : words(m, 'minute');
+}
+
 // The part of `day` a zoom window ({ from, to } in minutes after midnight) shows. The minutes map onto the day in
 // proportion to its length, so on a DST day the window still covers the same share of the strip.
 export function dayPart(day, zoom = WHOLE_DAY) {
@@ -515,6 +539,10 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
   const schedule = minus(plan.schedule, plan.timer);
   const windows = days.map((day) => dayPart(day, zoom));
   const temperatures = temperatureLines(plan.temperature, windows, now, lang);
+  const fine = zoom.to - zoom.from < SECONDS_BELOW;
+  const amount = (ms) => (fine ? ms / MINUTE : wholeMinutes(ms));
+  const write = (m) => (fine ? secondsDuration(m, lang) : shortDuration(m, lang));
+  const say = (m) => (fine ? spokenSeconds(m) : spokenDuration(m));
 
   return days.map((day, index) => {
     const { from, to } = windows[index];
@@ -531,12 +559,13 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
     const gas = inside(plan.gas);
     const electric = inside(plan.electric);
     const temperature = temperatures[index];
+    // Whole minutes, or exact (and said to the second) in a zoom shorter than SECONDS_BELOW.
     const minutes = {
-      wait: wholeMinutes(totalMs(wait)),
-      gas: wholeMinutes(totalMs(gas)),
-      electric: wholeMinutes(totalMs(electric)),
+      wait: amount(totalMs(wait)),
+      gas: amount(totalMs(gas)),
+      electric: amount(totalMs(electric)),
     };
-    const spoken = (m) => (m ? spokenDuration(m) : 'none');
+    const spoken = (m) => (m ? say(m) : 'none');
 
     const listed = shown
       .filter((e) => (day === oldest ? e.start < day.end : e.start >= day.start && e.start < day.end))
@@ -560,11 +589,11 @@ export function dayRows({ episodes, timeline: plan = NO_TIMELINE, days, now, has
       veil: today && now < to ? place([Math.max(now, from), to]) : null,
       now: today && now > from && now < to ? { left: percent(at(now)) } : null,
       minutes,
-      waited: minutes.wait ? `Waited ${shortDuration(minutes.wait, lang)}` : 'No waiting',
-      gasText: minutes.gas ? shortDuration(minutes.gas, lang) : '—',
-      electricText: minutes.electric ? shortDuration(minutes.electric, lang) : '—',
+      waited: minutes.wait ? `Waited ${write(minutes.wait)}` : 'No waiting',
+      gasText: minutes.gas ? write(minutes.gas) : '—',
+      electricText: minutes.electric ? write(minutes.electric) : '—',
       spoken:
-        `${label}: ${minutes.wait ? `waited ${spokenDuration(minutes.wait)} for gas` : 'no waiting for gas'}, ` +
+        `${label}: ${minutes.wait ? `waited ${say(minutes.wait)} for gas` : 'no waiting for gas'}, ` +
         `gas ${spoken(minutes.gas)}, electric ${spoken(minutes.electric)}` +
         (temperature ? `, ${temperature.key} temperature ${temperature.range}` : ''),
       episodes: listed,
@@ -602,19 +631,21 @@ export const TOUCH_CLEAR_X = 32;
 // TICK_SNAP_PX apart on screen, so the time between them can still be pointed at.
 export const SNAP_PX = 6;
 export const TICK_SNAP_PX = 24;
-// Where a pixel is more than this many minutes, the pointed time rounds to 5 minutes; otherwise to the minute.
+// Where a pixel is more than this many minutes, the pointed time rounds to 5 minutes; otherwise to the minute, or to
+// the second in a part of the day shorter than SECONDS_BELOW.
 const FINE_LIMIT = 2;
 const COARSE_STEP = 5;
 const WAIT_ENDS = { lit: 'then lit', stopped: 'stopped trying', ongoing: 'ongoing' };
 
 /**
  * The minute after midnight under a pointer `x` px from the left of a strip `width` px wide that shows `zoom`: rounded
- * to 5 minutes where a pixel is more than 2 minutes (always with `coarse`, as on the dashboard card), otherwise to the
- * minute, and kept inside the zoom window.
+ * to 5 minutes where a pixel is more than 2 minutes (always with `coarse`, as on the dashboard card), to the second
+ * in a zoom shorter than SECONDS_BELOW, otherwise to the minute, and kept inside the zoom window.
  */
 export function pointerMinute(x, width, zoom = WHOLE_DAY, coarse = false) {
-  const perPx = (zoom.to - zoom.from) / width;
-  const step = coarse || perPx > FINE_LIMIT ? COARSE_STEP : 1;
+  const length = zoom.to - zoom.from;
+  const perPx = length / width;
+  const step = coarse || perPx > FINE_LIMIT ? COARSE_STEP : length < SECONDS_BELOW ? 1 / 60 : 1;
   const minute = Math.round((zoom.from + x * perPx) / step) * step;
   return Math.min(zoom.to, Math.max(zoom.from, minute));
 }
@@ -826,7 +857,9 @@ export function pointView({ point, days, episodes, timeline: plan = NO_TIMELINE,
     at: snap
       ? percent(((snap.time - part.from) / (part.to - part.from)) * 100)
       : percent(((point.minute - zoom.from) / (zoom.to - zoom.from)) * 100),
-    head: `${label} · ${snap ? clockTime(new Date(snap.time), hass) : dayTime(point.minute, hass)}`,
+    head: `${label} · ${
+      snap ? clockTime(new Date(snap.time), hass) : dayTime(point.minute, hass, zoom.to - zoom.from < SECONDS_BELOW)
+    }`,
     edge: snap ? snap.what : null,
     rows: pointRows({
       time,

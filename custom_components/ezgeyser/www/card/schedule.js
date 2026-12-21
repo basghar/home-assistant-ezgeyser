@@ -45,11 +45,12 @@ function hour12(hass) {
 }
 
 // A clock time as the user's profile shows it, such as 7:42 PM.
-export function clockTime(date, hass) {
+export function clockTime(date, hass, seconds = false) {
   const lang = hass.locale?.language || 'en';
   return date.toLocaleTimeString(lang, {
     hour: 'numeric',
     minute: '2-digit',
+    ...(seconds && { second: '2-digit' }),
     hour12: hour12(hass),
     timeZone: displayZone(hass),
   });
