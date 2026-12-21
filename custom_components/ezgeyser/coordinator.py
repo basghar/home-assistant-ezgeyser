@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 import logging
 import time
-from typing import override
+from typing import Any, override
 
 from pyezgeyser import (
     GeyserError,
@@ -15,6 +15,8 @@ from pyezgeyser import (
     RssiFilter,
     Schedule,
     Smoothing,
+    TankSensor,
+    TemperatureAnomalyTracker,
 )
 from pyezgeyser.clock import clock_off
 from pyezgeyser.const import DATA_PATH
@@ -25,6 +27,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import now as local_now, utcnow
 
@@ -43,6 +46,11 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 type EzGeyserConfigEntry = ConfigEntry[EzGeyserCoordinator]
+
+
+def anomaly_store(hass: HomeAssistant, entry_id: str) -> Store[list[dict[str, Any]]]:
+    """Persist the rolling incident summaries separately for each config entry."""
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.anomalies", atomic_writes=True)
 
 
 class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
@@ -76,12 +84,39 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         self._preset_timer: int | None = None
         self._preset_unused = False
         # Temperature options apply on the next poll without resetting RSSI or load shedding.
-        self._smoother = GeyserSmoother(Smoothing(temperature=None, rssi=None))
+        self.anomalies = TemperatureAnomalyTracker()
+        self._anomaly_store = anomaly_store(hass, entry.entry_id)
+        self._published_revision = 0
+        self.variation = {sensor: self.anomalies.summary(sensor) for sensor in TankSensor}
+        self._smoother = self._make_smoother()
         self._rssi = RssiFilter()
         self.temperatures: dict[str, float | None] = dict.fromkeys(("temperature_top", "temperature_bottom"))
         self.wifi_rssi: int | None = None
         # Failed ignitions and the waits after them, counted from every reading.
         self.load_shedding = LoadSheddingTracker()
+
+    def _make_smoother(self) -> GeyserSmoother:
+        mode = self.config_entry.options.get(CONF_TEMPERATURE_FILTER, DEFAULT_TEMPERATURE_FILTER)
+        smoother = GeyserSmoother(
+            Smoothing(temperature=TEMPERATURE_FILTERS[mode], rssi=None), monitoring=self.anomalies.monitoring
+        )
+        smoother.add_anomaly_listener(self.anomalies.record)
+        return smoother
+
+    def _refresh_variations(self) -> bool:
+        self.anomalies.expire()
+        if self._published_revision == self.anomalies.revision:
+            return False
+        self._published_revision = self.anomalies.revision
+        self.variation = {sensor: self.anomalies.summary(sensor) for sensor in TankSensor}
+        self._anomaly_store.async_delay_save(self.anomalies.snapshot, 10)
+        return True
+
+    @override
+    async def async_shutdown(self) -> None:
+        await super().async_shutdown()
+        if self.anomalies.revision:
+            await self._anomaly_store.async_save(self.anomalies.snapshot())
 
     @override
     async def _async_setup(self) -> None:
@@ -90,6 +125,9 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         except GeyserError as error:
             raise _cannot_connect(error) from error
 
+        if records := await self._anomaly_store.async_load():
+            self.anomalies.restore(records)
+
     @override
     async def _async_update_data(self) -> QuickStatus:
         try:
@@ -97,12 +135,13 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
                 await self._check_identity()
             status = await self.client.quick_status()
         except GeyserError as error:
+            changed = self._refresh_variations()
             self._failures += 1
             backoff = BACKOFF_SECONDS[min(self._failures, len(BACKOFF_SECONDS)) - 1]
             self.update_interval = max(POLL_INTERVAL, timedelta(seconds=backoff))
             if self._failures <= TOLERATED_FAILURES and self.data is not None:
                 # The switch stops accepting commands on the first missed poll, even while sensors hold their values.
-                self.always_update = self._failures == 1
+                self.always_update = changed or self._failures == 1
                 return self.data
             raise _cannot_connect(error) from error
         if utcnow() >= self._schedules_due:
@@ -123,13 +162,14 @@ class EzGeyserCoordinator(DataUpdateCoordinator[QuickStatus]):
         mode = self.config_entry.options.get(CONF_TEMPERATURE_FILTER, DEFAULT_TEMPERATURE_FILTER)
         temperature = TEMPERATURE_FILTERS[mode]
         if self._smoother.smoothing.temperature != temperature:
-            self._smoother = GeyserSmoother(Smoothing(temperature=temperature, rssi=None))
+            self._smoother.reset()
+            self._smoother = self._make_smoother()
         smoothed = self._smoother.quick_status(status, at)
         self.wifi_rssi = self._rssi.update(status.rssi, at)
         self.load_shedding.update_from(status, at, utcnow())
         temperatures = {"temperature_top": smoothed.top_temperature, "temperature_bottom": smoothed.bottom_temperature}
         # A steady raw status can still advance confirmation or the exponential average.
-        self.always_update = temperatures != self.temperatures or self._failures > 0
+        self.always_update = self._refresh_variations() or temperatures != self.temperatures or self._failures > 0
         self.temperatures = temperatures
         self._failures = 0
         self.update_interval = POLL_INTERVAL

@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, override
 
-from pyezgeyser import HeatingMode, LoadSheddingTracker, QuickStatus, WifiLevel
+from pyezgeyser import HeatingMode, LoadSheddingTracker, QuickStatus, TankSensor, TemperatureAnomaly, WifiLevel
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -25,7 +25,8 @@ from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCatego
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.util.unit_conversion import TemperatureConverter
+from homeassistant.util.dt import as_local, utc_from_timestamp
+from homeassistant.util.unit_conversion import TemperatureConverter, TemperatureDeltaConverter
 
 from .coordinator import EzGeyserConfigEntry, EzGeyserCoordinator
 from .entity import EzGeyserEntity
@@ -192,9 +193,96 @@ async def async_setup_entry(
         [
             *(EzGeyserSensor(coordinator, description) for description in SENSORS),
             *(EzGeyserTotalSensor(coordinator, description) for description in TOTALS),
+            *(TemperatureVariationSensor(coordinator, sensor) for sensor in TankSensor),
             NextEventSensor(coordinator),
         ]
     )
+
+
+def _local_time(timestamp: float | None) -> str | None:
+    return as_local(utc_from_timestamp(timestamp)).isoformat() if timestamp is not None else None
+
+
+class TemperatureVariationSensor(EzGeyserEntity, SensorEntity):
+    """Largest one-minute swing and incident counts for this probe in the past day."""
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE_DELTA
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_suggested_display_precision = 1
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _unrecorded_attributes = frozenset({"top_1", "top_2", "top_3", "last_incident"})
+
+    def __init__(self, coordinator: EzGeyserCoordinator, sensor: TankSensor) -> None:
+        self._sensor = sensor
+        self._attr_suggested_unit_of_measurement = coordinator.hass.config.units.temperature_unit
+        self._attr_translation_key = f"temperature_{sensor}_variation"
+        super().__init__(coordinator, self._attr_translation_key)
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        swings = self.coordinator.variation[self._sensor].top_swings
+        return swings[0].variation if swings else 0.0
+
+    def _swing(self, event: TemperatureAnomaly) -> dict[str, Any]:
+        unit = self.unit_of_measurement or UnitOfTemperature.CELSIUS
+
+        def temperature(value: float | None) -> float | None:
+            return (
+                None
+                if value is None
+                else round(TemperatureConverter.convert(value, UnitOfTemperature.CELSIUS, unit), 1)
+            )
+
+        def delta(value: float | None) -> float | None:
+            return (
+                None
+                if value is None
+                else round(TemperatureDeltaConverter.convert(value, UnitOfTemperature.CELSIUS, unit), 1)
+            )
+
+        return {
+            "time": _local_time(event.started),
+            "flags": event.flags,
+            "duration_seconds": event.duration_seconds,
+            "samples": event.samples,
+            "baseline": temperature(event.baseline),
+            "ending": temperature(event.ending),
+            "display_before": temperature(event.display_before),
+            "display_after": temperature(event.display_after),
+            "variation": delta(event.variation),
+            "deviation": delta(event.deviation),
+            "minimum": temperature(event.minimum),
+            "maximum": temperature(event.maximum),
+            "minimum_at": _local_time(event.minimum_at),
+            "maximum_at": _local_time(event.maximum_at),
+            "seconds_between_extremes": event.seconds_between_extremes,
+            "sequence": [temperature(v) for v in event.sequence],
+            "filter_mode": event.filter_mode,
+            "decision": event.decision,
+            "display_effect": event.effect,
+            "rejected_samples": event.rejected_samples,
+            "resolution": event.resolution,
+            "equipment_changes": event.equipment_changes,
+        }
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        tracker = self.coordinator.anomalies
+        summary = self.coordinator.variation[self._sensor]
+        return {
+            "window_seconds": tracker.monitoring.window_seconds,
+            "retention_hours": tracker.retention_hours,
+            "total_incidents": summary.total_incidents,
+            "spikes": summary.counts.get("spike", 0),
+            "dips": summary.counts.get("dip", 0),
+            "dropouts": summary.counts.get("dropout", 0),
+            "excessive_noise": summary.counts.get("excessive_noise", 0),
+            "rejected_samples": summary.rejected_samples,
+            "last_incident": _local_time(summary.last_incident),
+            **{f"top_{rank}": self._swing(event) for rank, event in enumerate(summary.top_swings, 1)},
+        }
 
 
 class NextEventSensor(EzGeyserEntity, SensorEntity):

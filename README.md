@@ -286,6 +286,8 @@ For a geyser named **Kitchen**:
 | `sensor.kitchen_network_wi_fi_signal` | **Excellent** (−50 dBm or stronger), **Good** (to −60), **Fair** (to −70), **Weak** (to −80) or **Very weak**. |
 | `binary_sensor.kitchen_network_cloud_connection` | **Connected** / **Disconnected**: the geyser's link to the ezGeyser cloud, which the official app uses. |
 | `binary_sensor.kitchen_device_clock` | **Problem** / **OK**: whether the geyser's clock is off; see [Next scheduled event](#next-scheduled-event). |
+| `sensor.kitchen_temperature_top_variation` | Top sensor's largest [temperature swing](#temperature-variations) in the last 24 hours. |
+| `sensor.kitchen_temperature_bottom_variation` | Bottom sensor's largest [temperature swing](#temperature-variations) in the last 24 hours. |
 | `sensor.kitchen_temperature_top_raw` | Disabled by default. The top sensor's reading every second, unfiltered. |
 | `sensor.kitchen_temperature_bottom_raw` | Disabled by default. The bottom sensor's reading every second, unfiltered. |
 | `sensor.kitchen_network_wi_fi_rssi` | Disabled by default. The Wi-Fi signal rounded to 5 dBm steps; see [Wi-Fi history](#wi-fi-history). |
@@ -346,6 +348,27 @@ Temperature filtering**:
   starts over, as it does when you change the mode.
 - For the unfiltered reading every second, enable **Temperature top raw** or **Temperature bottom raw** (**Settings >
   Devices > your geyser > entities not shown**), at the full history cost.
+
+### Temperature variations
+
+Under **Diagnostics**, each probe has a variation sensor. Its state is the largest qualifying
+swing in the last 24 hours, or zero if there are none. All four filtering modes use the same incoming
+readings for detection, including when the raw entities are disabled.
+
+A swing is the highest minus the lowest reading within 60 seconds of the same disturbance.
+For example, 33 → 29 → 30.8 °C gives one 4 °C dip. The sensor shows the three largest distinct
+swings of at least 2 °C in its `top_1`, `top_2` and `top_3` attributes as they occur. Each includes
+local timestamps, the sequence, time between extremes, filter decision, display effect and any
+observed burner or element transitions. Changes in equipment state provide timing context.
+
+The counts include spikes, dips, sensor dropouts, sustained noise and smaller outlier rejections.
+One incident can carry several flags. Two readings rejected during one spike add one incident and two
+rejected samples. A network timeout supplies no sample. A reading hidden by the median alone adds
+zero rejected samples.
+
+The integration saves compact summaries across restarts. An incident expires 24 hours after it ends,
+and the next largest eligible incident moves up. The detailed ranked attributes are excluded from
+Recorder history. The numeric state and counts follow your Recorder settings.
 
 ### Wi-Fi history
 

@@ -92,6 +92,12 @@
       "temperature_bottom": {
         "name": "Temperature bottom"
       },
+      "temperature_top_variation": {
+        "name": "Temperature top variation"
+      },
+      "temperature_bottom_variation": {
+        "name": "Temperature bottom variation"
+      },
       "temperature_top_raw": {
         "name": "Temperature top raw"
       },

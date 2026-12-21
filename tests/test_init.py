@@ -27,6 +27,8 @@ from .conftest import CLOUD_STATUS, DATA, HOST, MAC, QUICK_STATUS
 ENTITY_IDS = {
     "sensor.kitchen_next_scheduled_event": "unknown",
     "sensor.kitchen_temperature_top": "43.1",
+    "sensor.kitchen_temperature_top_variation": "0.0",
+    "sensor.kitchen_temperature_bottom_variation": "0.0",
     "binary_sensor.kitchen_temperature_top_ok": STATE_ON,
     "sensor.kitchen_temperature_bottom": "40.7",
     "binary_sensor.kitchen_temperature_bottom_ok": STATE_ON,
@@ -49,6 +51,8 @@ ENTITY_IDS = {
     "binary_sensor.kitchen_device_clock": STATE_ON,
 }
 DIAGNOSTIC_ENTITY_IDS = {
+    "sensor.kitchen_temperature_top_variation",
+    "sensor.kitchen_temperature_bottom_variation",
     "sensor.kitchen_network_wi_fi_signal",
     "sensor.kitchen_network_wi_fi_rssi",
     "binary_sensor.kitchen_network_cloud_connection",
@@ -877,3 +881,67 @@ async def test_enhanced_keeps_raw_spike_and_reports_fault_without_resetting_hist
     _answer(geyser)
     await _tick(hass, freezer)
     assert hass.states.get(bottom).state == "40.7"
+
+
+async def test_variation_history_per_probe_across_modes_reload_and_expiry(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    await _setup(hass, entry)
+    top = "sensor.kitchen_temperature_top_variation"
+    bottom = "sensor.kitchen_temperature_bottom_variation"
+    hass.config_entries.async_update_entry(entry, options={"temperature_filter": "enhanced"})
+    for _ in range(8):
+        await _tick(hass, freezer)
+    for value in [49.1, 49.1, 43.1, 40.1, 43.1, 38.1, 43.1, 47.1, 43.1]:
+        await _poll(hass, geyser, freezer, value)
+    state = hass.states.get(top)
+    assert state.state == "6.0"
+    attrs = state.attributes
+    assert {"top_1", "top_2", "top_3", "last_incident"} <= state.state_info["unrecorded_attributes"]
+    assert attrs["total_incidents"] == 4
+    assert attrs["rejected_samples"] == 5
+    assert attrs["spikes"] == attrs["dips"] == 2
+    assert [attrs[f"top_{i}"]["variation"] for i in range(1, 4)] == [6.0, 5.0, 4.0]
+    assert attrs["top_1"]["sequence"] == [43.1, 49.1, 43.1]
+    assert attrs["top_1"]["decision"] == "rejected"
+    assert attrs["top_1"]["seconds_between_extremes"] == 1
+    assert hass.states.get(bottom).attributes["total_incidents"] == 0
+    hass.config_entries.async_update_entry(entry, options={"temperature_filter": "off"})
+    await _tick(hass, freezer)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(top).attributes["total_incidents"] == 4
+    assert hass.states.get(top).attributes["top_1"] == attrs["top_1"]
+    _answer(geyser, _status(bottom=47.7))
+    await _tick(hass, freezer)
+    assert hass.states.get(bottom).attributes["top_1"]["decision"] == "unfiltered"
+    _answer(geyser)
+    await _tick(hass, freezer)
+    await _tick(hass, freezer, 86400 - 8)
+    assert hass.states.get(top).state == "5.0"
+    assert hass.states.get(top).attributes["top_3"]["variation"] == 3.0
+    await _tick(hass, freezer, 10)
+    assert hass.states.get(top).state == "0.0"
+    assert "top_1" not in hass.states.get(top).attributes
+    assert hass.states.get(bottom).attributes["total_incidents"] == 0
+
+
+async def test_variation_dropout_and_recovery_with_temperature_unit_conversion(
+    hass: HomeAssistant, entry: MockConfigEntry, geyser: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    await _setup(hass, entry)
+    _answer(geyser, _status(bottomOk=0, bottom=-273))
+    await _tick(hass, freezer)
+    bottom = "sensor.kitchen_temperature_bottom_variation"
+    assert hass.states.get(bottom).attributes["dropouts"] == 1
+    assert "top_1" not in hass.states.get(bottom).attributes
+    _answer(geyser, _status(bottom=45.7))
+    await _tick(hass, freezer)
+    _answer(geyser)
+    await _tick(hass, freezer)
+    state = hass.states.get(bottom)
+    assert state.attributes["total_incidents"] == 1
+    assert state.attributes["top_1"]["minimum"] == 105.3
+    assert state.attributes["top_1"]["variation"] == 9.0
+    assert float(state.state) == 9.0
