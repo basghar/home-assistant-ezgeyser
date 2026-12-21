@@ -110,6 +110,24 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
   const sensorLabel = (key, word) =>
     fault(key) ? `${word} sensor not reporting` : `${word} ${reading(key).text} ${unitOf(key)}`;
 
+  // The variation sensors report temperature differences, already in each entity's unit.
+  const variations = [];
+  for (const key of ['top_variation', 'bottom_variation']) {
+    const value = numeric(states[key]);
+    if (unreachable || value === null) continue;
+    const attributes = states[key].attributes || {};
+    const unit = attributes.unit_of_measurement || '°C';
+    const amount = value.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    variations.push({
+      key,
+      name: key === 'top_variation' ? 'Top' : 'Bottom',
+      magnitude: unit === '°F' ? value / 1.8 : value,
+      label: amount + ' ' + unit,
+      attributes,
+      unit,
+    });
+  }
+
   // Target: a target of 0 means none is set.
   const target = numeric(shown.target);
   const targetUnit = unitOf('target');
@@ -152,6 +170,7 @@ export function buildView({ config, hass, states, shown, status, deviceId, ids, 
     },
     shed,
     lastShed,
+    variations,
     main,
     devicePage: { page, enabled: Boolean(page) && !missing && !unreachable },
     tank: {

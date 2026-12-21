@@ -26,11 +26,15 @@ export function fitLayout(m) {
     footer -= saving;
     footerStep += 1;
   }
-  return { chipsIcons, stacked, footerLines, footerStep };
+  const fit = { chipsIcons, stacked, footerLines, footerStep };
+  if (m.swings > m.width) fit.swingStep = m.swings - m.period > m.width ? 2 : 1;
+  return fit;
 }
 
 export function fitClasses(fit) {
   return [
+    fit.swingStep >= 1 && 'short-swings',
+    fit.swingStep >= 2 && 'compact-swings',
     fit.chipsIcons && 'chips-icons',
     fit.stacked && 'stacked',
     fit.footerLines >= 2 && 'wrap-status',
@@ -65,6 +69,8 @@ export function measureCard(card) {
   const leftOf = (selector) => rect(selector)?.left || 0;
   const rightOf = (selector) => rect(selector)?.right || 0;
   return {
+    swings: widthOf('.swing-button'),
+    period: widthOf('.period'),
     left: widthOf('.left'),
     right: widthOf('.right'),
     footer: widthOf('.footer'),

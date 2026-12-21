@@ -3,6 +3,8 @@
 export const FIELDS = {
   top: 'temperature_top',
   bottom: 'temperature_bottom',
+  top_variation: 'temperature_top_variation',
+  bottom_variation: 'temperature_bottom_variation',
   target: 'temperature_target',
   source: 'heating_source',
   top_ok: 'temperature_top_ok',
@@ -26,6 +28,8 @@ export const FIELDS = {
 
 // Added after the first releases: a card keeps working while these are missing; a missing one hides its item.
 export const OPTIONAL = new Set([
+  'top_variation',
+  'bottom_variation',
   'next_event',
   'timer',
   'vacation',

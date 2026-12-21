@@ -26,6 +26,7 @@ import { STYLE } from './card/styles.js';
 import { cardBody } from './card/templates/card.js';
 import { details, sheddingDetails } from './card/templates/details.js';
 import { SAMPLE } from './card/templates/sample.js';
+import { variationDetails } from './card/templates/variations.js';
 import { availability, buildView } from './card/view.js';
 
 export class EzGeyserCard extends HTMLElement {
@@ -78,6 +79,7 @@ export class EzGeyserCard extends HTMLElement {
 
   setConfig(config) {
     validateConfig(config);
+    if (this._dialog.open && this._details === 'variations') this._dialog.close();
     this._config = { ...config };
     this._ids = Object.fromEntries(
       Object.keys(FIELDS).map((key) => [key, config.device_id !== undefined ? null : config.entities?.[key] || null]),
@@ -97,7 +99,7 @@ export class EzGeyserCard extends HTMLElement {
   }
 
   getCardSize() {
-    return 3;
+    return this._variations?.length ? 4 : 3;
   }
 
   getGridOptions() {
@@ -216,10 +218,8 @@ export class EzGeyserCard extends HTMLElement {
       shedding: { retrying, retry: memory.retry, now },
     });
     this._shed = view.shed;
-    if (this._dialog.open) {
-      if (this._details === 'schedule' ? this._schedule : this._shed) this._showDetails();
-      else this._dialog.close();
-    }
+    this._variations = view.variations;
+    if (this._dialog.open) this._showDetails();
     this._announceShedding(view);
     const body = String(cardBody(view));
 
@@ -302,6 +302,7 @@ export class EzGeyserCard extends HTMLElement {
     // Native links keep browser keyboard, context-menu and long-press behavior, separate from HA details.
     if (e.target.closest('[data-action="device-page"]')) return;
     if (e.target.closest('[data-action="status-history"]')) return this._openHistory(STATUS_KEYS, STATUS_HOURS);
+    if (e.target.closest('[data-action="variations"]')) return this._openDetails('variations');
     if (e.target.closest('[data-action="schedule"]')) return this._openDetails('schedule');
     if (e.target.closest('[data-action="load-shedding"]')) return this._openDetails('load-shedding');
     if (e.target.closest('[data-action="flame-history"]')) return this._openHeatHistory('gas');
@@ -313,6 +314,12 @@ export class EzGeyserCard extends HTMLElement {
   _onDialogClick(e) {
     // A click on the dialog itself, outside the sheet, is the backdrop.
     if (e.target === this._dialog || e.target.closest('[data-close]')) return this._dialog.close();
+    const probe = e.target.closest('[data-probe]');
+    if (probe) {
+      this._probe = probe.dataset.probe;
+      this._showDetails();
+      return;
+    }
     const button = e.target.closest('[data-entity]');
     if (button) {
       this._dialog.close();
@@ -320,24 +327,60 @@ export class EzGeyserCard extends HTMLElement {
     }
   }
 
-  // Opens the next scheduled event's details window (`schedule`), or gas load shedding's (`load-shedding`).
   _openDetails(kind = 'schedule') {
-    if (!(kind === 'schedule' ? this._schedule : this._shed)) return;
     this._details = kind;
-    this._showDetails();
-    if (!this._dialog.open) this._dialog.showModal();
+    this._probe = null;
+    if (this._showDetails() && !this._dialog.open) {
+      this._dialog.showModal();
+      this._dialog.scrollTop = 0;
+    }
   }
 
   _showDetails() {
-    const content = String(
-      this._details === 'schedule'
-        ? details(this._schedule, this._config.show_heat_source !== false)
-        : sheddingDetails(this._shed),
-    );
-    if (content !== this._detailsHtml) {
-      this._detailsHtml = content;
-      this._dialog.innerHTML = content;
+    let sheet;
+    if (this._details === 'schedule' && this._schedule) {
+      sheet = details(this._schedule, this._config.show_heat_source !== false);
+    } else if (this._details === 'load-shedding' && this._shed) {
+      sheet = sheddingDetails(this._shed);
+    } else if (this._details === 'variations' && this._variations?.length) {
+      // Start on the largest swing, then keep the user's selection across live updates.
+      const probes = this._variations;
+      const selected =
+        probes.find((p) => p.key === this._probe) || probes.reduce((a, b) => (a.magnitude >= b.magnitude ? a : b));
+      this._probe = selected.key;
+      sheet = variationDetails(probes, selected, this._hass);
     }
+    if (!sheet) {
+      if (this._dialog.open) this._dialog.close();
+      return false;
+    }
+    const content = String(sheet);
+    if (content !== this._detailsHtml || !this._dialog.open) {
+      this._detailsHtml = content;
+      if (this._details === 'variations' && this._dialog.open) this._refreshVariations(content);
+      else this._dialog.innerHTML = content;
+    }
+    return true;
+  }
+
+  // An incident can change rank as it develops. Keep expanded rows and focus with the incident.
+  _refreshVariations(content) {
+    const dialog = this._dialog;
+    const active = this.shadowRoot.activeElement;
+    const expanded = new Set(Array.from(dialog.querySelectorAll('details[open]'), (row) => row.dataset.incident));
+    const scroll = dialog.scrollTop;
+    dialog.innerHTML = content;
+    let target;
+    for (const row of dialog.querySelectorAll('details')) {
+      row.open = expanded.has(row.dataset.incident);
+      if (row.dataset.incident === active?.closest('details')?.dataset.incident) target = row.querySelector('summary');
+    }
+    if (active?.dataset.probe) target = dialog.querySelector('[aria-pressed="true"]');
+    if (active?.dataset.entity) target = dialog.querySelector('[data-entity]');
+    if (active?.hasAttribute('data-close'))
+      target = dialog.querySelector(active.classList.contains('icon-button') ? 'header button' : 'footer [data-close]');
+    (target || dialog.querySelector('.sheet'))?.focus({ preventScroll: true });
+    dialog.scrollTop = scroll;
   }
 
   // Opens the History page for the last six hours of the flame sensors or the electric elements.

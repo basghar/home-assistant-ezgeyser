@@ -139,14 +139,16 @@ The other [options](#overview-card-options) are optional.
   opened page shows dashes.
 - **Check entities:** the card cannot find the geyser's entities. A missing or disabled entity just hides its item.
 
+Select **[Swings](#temperature-variations)** for the temperature incident report.
+
 **Select** the next event for its details window, and the chip's word during load shedding for the retry time, what
 heats meanwhile, and the totals. On the **History** page, the badge opens the last day of every entity it reads, and
 the flame or the bolt the last six hours of the flame sensors or the elements. Any other reading, tank half, pill or
 footer item opens that entity's details and history. The box-and-gear button after the badge opens the geyser's own
 web page in a new tab; your browser must be on the geyser's network to reach it.
 
-Cards fit their column in Sections and Masonry views. Cards side by side stay the same height: text never shrinks,
-so a narrow card leaves out words and stacks its readings, as the Android app does.
+Cards fit their column in Sections and Masonry views. A narrow card leaves out words and stacks its readings.
+The Swings row appears when a temperature variation sensor is available.
 
 <img src="assets/screenshots/narrow.png" width="680" alt="Three narrow cards side by side, each with its readings stacked: Kitchen heating on gas, Laundry on both elements with Boost, Rooftop on one burner side">
 
@@ -335,7 +337,17 @@ Choose how quickly each geyser's displayed temperatures respond to sudden change
 
 ### Temperature variations
 
-Under **Diagnostics**, inspect the three largest swings and incident counts for each probe over the past 24 hours.
+On the [overview card](#geyser-overview-card), tap **Swings** to see each sensor’s three largest swings over the last
+24 hours. The sensor with the largest swing opens first. Select **Top** or **Bottom**, then expand a numbered incident
+to see the timing, readings and filter decision. **Sensor details** opens the corresponding Home Assistant diagnostic entity.
+
+<details>
+<summary>See the card and popup with simulated readings</summary>
+
+<img src="assets/screenshots/swings.png" width="408" alt="Swings on the overview card and the bottom sensor report with three ranked incidents and their readings">
+
+</details>
+
 [Read the temperature anomaly report](https://github.com/basghar/pyezgeyser/blob/main/docs/TEMPERATURE_ANOMALIES.md).
 
 ### Wi-Fi history

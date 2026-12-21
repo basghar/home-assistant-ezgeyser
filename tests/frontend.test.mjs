@@ -34,6 +34,10 @@ class Element {
     const dialog = (this.dialog = {
       innerHTML: '',
       open: false,
+      querySelectorAll() {
+        return [];
+      },
+      querySelector() {},
       on: {},
       addEventListener(type, fn) {
         this.on[type] = fn;
@@ -95,6 +99,8 @@ const API = {
 };
 
 const SENSORS = [
+  'bottom_variation',
+  'top_variation',
   'top',
   'bottom',
   'target',
@@ -1780,4 +1786,136 @@ test('every status word counts as the widest the chip can say, "↻ 10 min", so 
   // Without a measured sample word the card's own word counts.
   const own = { width: 120, left: 113, right: 148, footer: 118.2 + 60 + 85, stateWord: 51.2, modeWord: 46, status: 60 };
   assert.equal(fit({ ...own, mode: 85, sampleWord: 0 }).footerStep, 0);
+});
+
+const swing = {
+  time: '2026-12-20T19:32:05+05:00',
+  minimum_at: '2026-12-20T19:32:05+05:00',
+  maximum_at: '2026-12-20T19:32:06+05:00',
+  flags: ['dip', 'dropout'],
+  duration_seconds: 2,
+  samples: 2,
+  variation: 6.9,
+  minimum: 26.2,
+  maximum: 33.1,
+  seconds_between_extremes: 1,
+  baseline: 33,
+  ending: 33.1,
+  sequence: [33, 26.2, 33.1],
+  deviation: -6.8,
+  filter_mode: 'enhanced',
+  decision: 'rejected',
+  rejected_samples: 1,
+  display_before: 33,
+  display_after: 33,
+  display_effect: 'held',
+  resolution: 'recovered',
+  equipment_changes: ['element1_on'],
+};
+const report = {
+  unit_of_measurement: '°C',
+  total_incidents: 17,
+  dips: 4,
+  spikes: 10,
+  dropouts: 4,
+  excessive_noise: 0,
+  rejected_samples: 6,
+  last_incident: swing.time,
+  top_1: swing,
+  top_2: { time: '2026-12-20T09:15:22Z', flags: ['spike'], variation: 5.4, sequence: [44.8, 50.2] },
+  top_3: { time: '2026-12-20T08:40:11Z', flags: ['dip'], variation: 4, sequence: [33, 29, 30.8] },
+};
+
+function openSwings(t) {
+  t.card.card.click({ target: { closest: (selector) => (selector === '[data-action="variations"]' ? {} : null) } });
+  return t.card.dialog;
+}
+
+test('swings open on the largest sensor with three ranked incidents, local times, filtering and equipment changes', () => {
+  const t = setup({ device_id: 'kitchen-device' });
+  t.update({ top_variation: '2' }, { unit_of_measurement: '°C', total_incidents: 1, rejected_samples: 1 });
+  const card = t.update({ bottom_variation: '6.9' }, report);
+  assert.match(card, /data-action="variations" aria-haspopup="dialog"/);
+  assert.match(card, /Top 2.0 °C, Bottom 6.9 °C/);
+  const dialog = openSwings(t);
+  assert.equal(dialog.open, true);
+  const s = dialog.innerHTML;
+  assert.match(s, /data-probe="bottom_variation" aria-pressed="true"/);
+  assert.match(s, /17 incidents/);
+  assert.match(s, /6 readings rejected/);
+  assert.match(s, /Dropouts <b>4/);
+  assert.match(s, /Dip, Dropout/);
+  assert.match(s, /Dec 20 · 2:32:05 PM/);
+  assert.equal(s.match(/<details /g).length, 3);
+  assert.match(s, /33.0 → 26.2 → 33.1 °C.*44.8 → 50.2 °C.*33.0 → 29.0 → 30.8 °C/);
+  assert.match(s, /Lowest.*26.2 °C.*Highest.*33.1 °C.*Time between extremes.*1 s/);
+  assert.match(s, /-6.8 °C.*Enhanced.*Rejected.*Held steady.*33.0 °C → 33.0 °C.*Element 1 on/);
+  dialog.on.click({
+    target: { closest: (selector) => (selector === '[data-probe]' ? { dataset: { probe: 'top_variation' } } : null) },
+  });
+  assert.match(dialog.innerHTML, /1 incident<.*1 reading rejected/);
+  assert.doesNotMatch(dialog.innerHTML, /26.2/);
+  t.update({ top_variation: '2' }, { total_incidents: 2, top_1: { variation: 2, flags: ['<img onerror=foo>'] } });
+  assert.match(dialog.innerHTML, /2 incidents.*&lt;img/);
+  assert.doesNotMatch(dialog.innerHTML, /<img/);
+  dialog.on.click({
+    target: { closest: (selector) => (selector === '[data-entity]' ? { dataset: { entity: 'top_variation' } } : null) },
+  });
+  assert.equal(dialog.open, false);
+  assert.equal(t.card.event.detail.entityId, KITCHEN.top_variation);
+});
+
+test('optional swings handle missing sensors, no ranked incidents, expiry and loss of availability', () => {
+  const t = setup();
+  assert.doesNotMatch(t.html(), /data-action="variations"|Check entities/);
+  t.update({ top_variation: '0' }, { total_incidents: 1, dropouts: 1 });
+  const dialog = openSwings(t);
+  assert.match(dialog.innerHTML, /Dropouts <b>1.*No swings met/);
+  assert.doesNotMatch(dialog.innerHTML, /bottom_variation|<details /);
+  t.update({ top_variation: '6.9' }, report);
+  assert.match(dialog.innerHTML, /6.9 °C/);
+  t.update({ top_variation: '0' }, { total_incidents: 0 });
+  assert.doesNotMatch(dialog.innerHTML, /6.9 °C|<details /);
+  t.update({ bottom_variation: '2' }, { total_incidents: 1 });
+  t.update({ top_variation: 'unavailable' });
+  assert.match(dialog.innerHTML, /data-probe="bottom_variation" aria-pressed="true"/);
+  assert.doesNotMatch(t.html(), /Unreachable|Check entities/);
+  t.update({ bottom_variation: 'unknown' });
+  assert.equal(dialog.open, false);
+  assert.doesNotMatch(t.html(), /data-action="variations"/);
+  t.update({ bottom_variation: '6.9' }, report);
+  openSwings(t);
+  t.update({ top: 'unavailable' });
+  assert.equal(dialog.open, false);
+  assert.doesNotMatch(t.html(), /data-action="variations"/);
+});
+
+test('renamed variation sensors use device membership and their own units, including Fahrenheit differences', () => {
+  const t = setup({ device_id: 'kitchen-device' });
+  const hass = t.card._hass;
+  const entities = renamed(hass.entities, (id) => (id === KITCHEN.top_variation ? 'sensor.my_swing' : id));
+  const states = {
+    ...hass.states,
+    'sensor.my_swing': {
+      state: '5.4',
+      attributes: { unit_of_measurement: '°F', top_1: { variation: 5.4, sequence: [80, 85.4] } },
+    },
+    [KITCHEN.bottom_variation]: { state: '3.2', attributes: { unit_of_measurement: '°C' } },
+  };
+  t.card.hass = { ...hass, entities, states };
+  assert.match(t.html(), /Top 5.4 °F/);
+  const dialog = openSwings(t);
+  assert.match(dialog.innerHTML, /data-probe="bottom_variation" aria-pressed="true"/);
+  t.card.hass = { ...hass, entities, states: { ...states, [KITCHEN.bottom_variation]: { state: 'unknown' } } };
+  assert.match(dialog.innerHTML, /80.0 → 85.4 °F/);
+  t.card.setConfig({ device_id: 'another' });
+  assert.equal(dialog.open, false);
+  assert.doesNotMatch(t.html(), /data-action="variations"/);
+});
+
+test('the swing summary drops the period first, then the readings, at their measured widths', () => {
+  const fit = (width) => fitClasses(fitLayout({ width, swings: 310, period: 40 }));
+  assert.doesNotMatch(fit(310), /swings/);
+  assert.match(fit(270), /^short-swings( |$)/);
+  assert.match(fit(269), /^short-swings compact-swings/);
 });

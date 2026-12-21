@@ -3,5 +3,7 @@ import { html } from '../html.js';
 import { footer } from './footer.js';
 import { header } from './header.js';
 import { temperatures } from './temperatures.js';
+import { variationButton } from './variations.js';
 
-export const cardBody = (view) => html`${header(view)}${temperatures(view)}${footer(view)}`;
+export const cardBody = (view) =>
+  html`${header(view)}${temperatures(view)}${variationButton(view.variations)}${footer(view)}`;

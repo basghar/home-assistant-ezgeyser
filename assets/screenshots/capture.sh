@@ -22,7 +22,7 @@ flags="--headless=new --lang=en-US --allow-file-access-from-files"
 # the top row of the 30-day scroll box, the pop-up clear of the finger; they go to check/ (gitignored), not the README. The harness checks each scene's layout and titles it
 # FAIL with the problems, which stops this script.
 mkdir -p check
-for scene in dashboard-light dashboard-dark idle gas-heating electric-heating sensor-fault timer unreachable load-shedding \
+for scene in dashboard-light dashboard-dark swings swing-check idle gas-heating electric-heating sensor-fault timer unreachable load-shedding \
   load-shedding-backup narrow details timer-details load-shedding-gas-details load-shedding-details \
   stress stress-dark chip-states chip-states-dark footer-check modes modes-dark timer-check timer-check-dark shedding-check shedding-check-dark shedding-narrow shedding-narrow-dark \
   shedding-retrying shedding-sheets shedding-sheets-dark load-shedding-card load-shedding-card-dark \
@@ -34,7 +34,7 @@ for scene in dashboard-light dashboard-dark idle gas-heating electric-heating se
   shedding-card-snap-check shedding-card-snap-check-dark shedding-history-snap-check shedding-history-snap-check-dark \
   shedding-history-snap-zoom-check shedding-history-snap-zoom-check-dark \
   shedding-card-touch-check shedding-card-touch-check-dark shedding-history-touch-check shedding-history-touch-check-dark; do
-  case $scene in stress*|chip-states*|footer-check|modes*|timer-check*|shedding-*) out="check/$scene.png" ;; *) out="$scene.png" ;; esac
+  case $scene in swing-check|stress*|chip-states*|footer-check|modes*|timer-check*|shedding-*) out="check/$scene.png" ;; *) out="$scene.png" ;; esac
   # Checked at 1x and at the screenshots' 2x, where the thin borders are half as wide.
   for scale in 1 2; do
     title=$("$chrome" $flags --force-device-scale-factor=$scale --virtual-time-budget=3000 \

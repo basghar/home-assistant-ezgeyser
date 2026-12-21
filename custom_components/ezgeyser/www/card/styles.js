@@ -669,7 +669,107 @@ ha-card, .sample {
   white-space: nowrap;
 }
 
-/* Details windows: the next scheduled event, and gas load shedding */
+/* The variation summary sits above the footer. Keep the button on the narrowest cards. */
+.measure .swing-button { width: max-content; }
+.swing-button, .peaks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.swing-button {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--primary);
+}
+.peaks {
+  margin-left: auto;
+  gap: 14px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.peaks b, .swing-sheet b {
+  font-weight: 600;
+  color: var(--text);
+}
+.short-swings .period, .compact-swings .peaks { display: none; }
+.compact-swings .swing-button .icon:last-child { margin-left: auto; }
+.swing-sheet {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.probes, .incident-counts, .breakdown, .swing-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.probes {
+  background: var(--surface);
+  padding: 4px;
+  border-radius: 15px;
+  gap: 4px;
+}
+.probes button {
+  flex: 1;
+  text-align: center;
+  min-height: 40px;
+  border-radius: 12px;
+  color: var(--secondary);
+}
+.probes button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.probes button b { color: inherit; }
+.incident-counts { margin: 18px 0 8px; }
+.incident-counts span, .breakdown, .swing-sheet .when, .swing-data {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.breakdown { margin-bottom: 8px; }
+.swing-sheet h3 { font-size: 14px; margin: 20px 0 8px; }
+.swing-sheet details { border-top: 1px solid var(--line); }
+.swing-sheet summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  list-style: none;
+}
+.swing-sheet summary::-webkit-details-marker { display: none; }
+.swing-sheet summary:focus-visible { outline: 2px solid var(--primary); }
+.swing-sheet details[open] summary .icon { transform: rotate(90deg); }
+.swing-sheet .rank {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  width: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary-bg);
+  color: var(--primary);
+  font-weight: 500;
+}
+.swing-data {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.swing-title { justify-content: flex-start; }
+.swing-title b { font-size: 16px; }
+.sequence { font-size: 14px; color: var(--text); }
+.swing-sheet .row { padding: 7px 0; font-size: 13px; }
+.swing-sheet .row dt { flex: none; max-width: 44%; }
+.swing-sheet .row:last-child { border-bottom: 0; }
+
+/* Details windows */
 dialog.details {
   border: 0;
   padding: 0;
