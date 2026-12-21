@@ -1,5 +1,5 @@
-// The load shedding history window: one geyser's gas load shedding over a chosen range of days (today, 7 days, 30 days
-// or a custom range of up to 31), a strip per day zoomed to one part of the day, and the episode window over it. Works
+// The heating history window: one geyser's heating and gas load shedding over a chosen range of days (today, 7 days,
+// 30 days or a custom range of up to 31), a strip per day zoomed to one part of the day, and the episode window. Works
 // on the episodes and the timeline of shedding-history.js; dates are 'YYYY-MM-DD' calendar dates in the display zone,
 // times are milliseconds since the epoch, and a zoom window is { from, to } in minutes after midnight.
 import { clockTime, displayZone } from './schedule.js';
@@ -202,6 +202,39 @@ export function zoomKey(zoom, key, shift = false) {
   if (key === 'Home') return moved(current, 0);
   if (key === 'End') return moved(current, DAY_MINUTES);
   return undefined;
+}
+
+// Selecting on the day strips
+
+// A press on a strip that moves this many pixels becomes a selection; less stays a hover (or a click).
+export const SELECT_PX = 4;
+
+// The minute of the day under `x` on a strip `width` px wide that shows `zoom`, kept inside it and not snapped.
+export function stripMinute(x, width, zoom) {
+  const current = zoomOf(zoom);
+  return clamp(current.from + (x / width) * (current.to - current.from), current.from, current.to);
+}
+
+// The window a drag across the strips selects, from the minute pressed (`anchor`) to the one reached: snapped to
+// ZOOM_STEP and at least ZOOM_MIN long, grown the way the drag went. Releasing it zooms to just this.
+export function stripSelection(anchor, minute) {
+  return atLeast(snap(Math.min(anchor, minute)), snap(Math.max(anchor, minute)), minute >= anchor);
+}
+
+// The selection as drawn over strips showing `zoom`: its place as percentages of the strip (cut to it), and its label,
+// '5:10 – 7:20 AM · 2 h 10 m'.
+export function selectionView(selection, zoom, hass) {
+  const current = zoomOf(zoom);
+  const at = (minutes) => clamp(((minutes - current.from) / (current.to - current.from)) * 100, 0, 100);
+  const left = at(selection.from);
+  const right = at(selection.to);
+  const lang = hass.locale?.language || 'en';
+  return {
+    left: percent(left),
+    width: percent(right - left),
+    centre: percent((left + right) / 2),
+    label: `${zoomRange(selection, hass)} · ${shortDuration(selection.to - selection.from, lang)}`,
+  };
 }
 
 // Times of day

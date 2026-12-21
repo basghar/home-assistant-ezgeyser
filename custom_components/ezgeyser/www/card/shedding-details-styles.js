@@ -680,6 +680,33 @@ dialog.history::backdrop {
   max-width: 320px;
   background: var(--dialog);
 }
+/* A drag across the strips: the selected window shaded on every strip between two 1 px accent edges, and its times in
+   a label 6 px above the pressed strip, its centre kept --selection-edge from the strip's ends. */
+.history .point {
+  --selection-edge: 84px;
+}
+.selection-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border-left: 1px solid var(--primary);
+  border-right: 1px solid var(--primary);
+}
+.selection-label {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  background: var(--dialog);
+  border: 1px solid var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
 .no-history {
   flex: none;
   height: 28px;

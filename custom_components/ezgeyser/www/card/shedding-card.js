@@ -1,4 +1,5 @@
-// The gas load shedding card (custom:ezgeyser-load-shedding-card): one geyser's load shedding over the last 3 days,
+// The heating history card (custom:ezgeyser-load-shedding-card, its type kept from when it showed only gas load
+// shedding): one geyser's heating, schedules, tank temperature and load shedding over the last 3 days,
 // read from Home Assistant's history. Read-only, with no device requests. ezgeyser-card.js imports it, so the one
 // dashboard resource loads both cards.
 //
@@ -18,6 +19,10 @@
 // minute or the edge it snapped to changed, and only the boxes laid over the strips, never the rest. It goes when the
 // pointer leaves the strip or the finger lifts, and when the history reloads (or, in the window, the range or the zoom
 // changes, or the window closes).
+//
+// In the window a mouse or pen can also drag across the strips to select part of the day: the selection shades every
+// strip in place of the pointer, and releasing zooms to it (Escape cancels it). A finger keeps pressing and sliding for
+// the pointer; the zoom bar zooms by touch.
 import { stubConfig } from './config.js';
 import { deviceEntities } from './entities.js';
 import { html, raw } from './html.js';
@@ -52,16 +57,20 @@ import {
   detailsView,
   episodeDetails,
   historyStart,
+  SELECT_PX,
   presetRange,
   rangeWindows,
+  selectionView,
   shiftRange,
+  stripMinute,
+  stripSelection,
   zoomDrag,
   zoomDragTo,
   zoomKey,
 } from './shedding-details.js';
 import { DETAILS_STYLE } from './shedding-details-styles.js';
 import { SHEDDING_STYLE } from './shedding-styles.js';
-import { detailsContent, detailsControls } from './templates/shedding-details.js';
+import { detailsContent, detailsControls, selectLayer } from './templates/shedding-details.js';
 import { episodeWindow } from './templates/shedding-episode.js';
 import { pointLayer, sheddingCard } from './templates/shedding-overview.js';
 
@@ -138,15 +147,17 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._window.addEventListener('keydown', (e) => this._onWindowKey(e));
     this._window.addEventListener('pointerdown', (e) => {
       this._onDragStart(e);
+      this._onSelectStart(e);
       this._onPoint(e, this._details?.pointer);
     });
     this._window.addEventListener('pointermove', (e) => {
       this._onDragMove(e);
-      this._onPoint(e, this._details?.pointer);
+      if (!this._onSelectMove(e)) this._onPoint(e, this._details?.pointer);
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       this._window.addEventListener(type, (e) => {
         this._onDragEnd(e);
+        this._onSelectEnd(e);
         this._onPointEnd(e, this._details?.pointer);
       });
     }
@@ -165,6 +176,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._episodeWindow.addEventListener('close', () => this._onEpisodeClose());
     this._details = null;
     this._drag = null;
+    this._select = null;
     this._detailsToken = 0;
     this._onReady = () => this._fetch();
     this._connected = false;
@@ -465,7 +477,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
       zoom: { ...WHOLE_DAY },
       temperature: 'bottom',
       menuOpen: false,
-      pointer: { region: this._content, box: this._window, coarse: false, point: null, data: null },
+      pointer: { region: this._content, box: this._window, coarse: false, point: null, data: null, select: null },
     };
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
     this._windowSignature = null;
@@ -729,6 +741,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   _dropWindow() {
     this._details = null;
     this._drag = null;
+    this._select = null;
     this._detailsToken++;
     clearTimeout(this._detailsRefresh);
     this._controlsHtml = this._contentHtml = this._episodeHtml = null;
@@ -747,6 +760,10 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   _onWindowKey(e) {
     const details = this._details;
     if (!details) return;
+    if (e.key === 'Escape' && this._select?.selection) {
+      e.preventDefault();
+      return this._cancelSelect();
+    }
     if (details.menuOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -839,6 +856,73 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     this._drag = null;
   }
 
+  // Selecting on the strips
+
+  // A mouse or pen press on a strip may start a selection: nothing changes until it has moved SELECT_PX, so a press
+  // that stays put is still a hover. A finger keeps pressing and sliding for the pointer (and the zoom bar to zoom).
+  // Every strip has the same left and width, so the pressed one's, taken now, serve the whole drag.
+  _onSelectStart(e) {
+    const details = this._details;
+    if (!details?.pointer.data || e.button > 0 || e.pointerType === 'touch') return;
+    const strip = e.target?.closest?.('[data-strip]');
+    const box = strip?.getBoundingClientRect?.();
+    if (!(box?.width > 0)) return;
+    e.preventDefault();
+    const x = e.clientX - box.left;
+    this._select = {
+      pointer: e.pointerId,
+      day: strip.dataset.strip,
+      box: { left: box.left, width: box.width },
+      x,
+      anchor: stripMinute(x, box.width, details.zoom),
+      selection: null,
+    };
+  }
+
+  // Past SELECT_PX the drag selects: the window captures the pointer and the selection replaces the pointer on the
+  // strips (selectLayer), drawn again only when the snapped window changes. True while the move belongs to a selection.
+  _onSelectMove(e) {
+    const select = this._select;
+    const details = this._details;
+    if (!select || !details || e.pointerId !== select.pointer) return false;
+    const x = e.clientX - select.box.left;
+    if (!select.selection && Math.abs(x - select.x) < SELECT_PX) return false;
+    if (!select.selection) {
+      try {
+        this._window.setPointerCapture(e.pointerId);
+      } catch {
+        // A pointer that is already gone: the selection ends with its pointerup, if any.
+      }
+    }
+    const selection = stripSelection(select.anchor, stripMinute(x, select.box.width, details.zoom));
+    if (!sameZoom(selection, select.selection ?? {})) {
+      select.selection = selection;
+      details.pointer.point = null;
+      details.pointer.select = { day: select.day, ...selectionView(selection, details.zoom, this._hass) };
+      this._paintPointer(details.pointer);
+    }
+    return true;
+  }
+
+  // Release zooms to the selection; a cancelled or lost pointer drops it.
+  _onSelectEnd(e) {
+    const select = this._select;
+    if (!select || e.pointerId !== select.pointer) return;
+    this._cancelSelect();
+    if (e.type === 'pointerup' && select.selection) this._setZoom(select.selection);
+  }
+
+  _cancelSelect() {
+    const select = this._select;
+    this._select = null;
+    if (this._window.hasPointerCapture?.(select.pointer)) this._window.releasePointerCapture(select.pointer);
+    const pointer = this._details?.pointer;
+    if (pointer?.select) {
+      pointer.select = null;
+      this._paintPointer(pointer);
+    }
+  }
+
   // Pointing at a strip
 
   // A pointer over a strip points at its day and the time under it (pointerMinute), or at the edge it snaps to there
@@ -904,6 +988,7 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
   // it (popupCentre); for a finger above it or beside it, clear of the finger (touchPlacement).
   _paintPointer(pointer) {
     if (!pointer) return;
+    if (pointer.select) return this._paintSelection(pointer);
     const view =
       pointer.point && pointer.data ? pointView({ point: pointer.point, ...pointer.data, hass: this._hass }) : null;
     if (!view) pointer.point = null;
@@ -934,6 +1019,16 @@ export class EzGeyserLoadSheddingCard extends HTMLElement {
     }
     const popup = hot.querySelector('.point-popup');
     popup.style.left = `${popupCentre(x, strip.width, popup.offsetWidth, edge)}px`;
+  }
+
+  // A selection being dragged, in the same boxes, in place of the pointer.
+  _paintSelection(pointer) {
+    for (const slot of pointer.region.querySelectorAll?.('[data-point]') || []) {
+      const text = String(selectLayer(pointer.select, slot.dataset.point === pointer.select.day));
+      if (this._pointBoxes.get(slot) === text) continue;
+      this._pointBoxes.set(slot, text);
+      slot.innerHTML = text;
+    }
   }
 
   // A finger's pop-up: above the finger, or beside it as wide as there is room (then measured again at that width),
@@ -1001,9 +1096,9 @@ window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === CARD_TYPE)) {
   window.customCards.push({
     type: CARD_TYPE,
-    name: 'ezGeyser load shedding',
-    description: 'Gas load shedding of one geyser over the last 3 days.',
-    documentationURL: 'https://github.com/basghar/home-assistant-ezgeyser#gas-load-shedding-card',
+    name: 'ezGeyser heating history',
+    description: 'Heating, schedules, tank temperature and gas load shedding of one geyser over the last 3 days.',
+    documentationURL: 'https://github.com/basghar/home-assistant-ezgeyser#heating-history-card',
     preview: true,
   });
 }

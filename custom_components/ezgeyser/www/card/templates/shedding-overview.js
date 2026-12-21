@@ -29,7 +29,7 @@ export const BADGE = html`
 const header = ({ name, shedding }) => html`
   <div class="header">
     <div class="titles">
-      <h2 class="title">Gas load shedding</h2>
+      <h2 class="title">Heating history</h2>
       <div class="device" title="${name}">${name}</div>
     </div>
     ${shedding && BADGE}

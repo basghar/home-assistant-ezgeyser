@@ -19,7 +19,10 @@ import {
   historyStart,
   presetRange,
   rangeWindows,
+  selectionView,
   shiftRange,
+  stripMinute,
+  stripSelection,
   zoomDrag,
   zoomDragTo,
   zoomKey,
@@ -808,6 +811,36 @@ test('the keyboard moves, resizes, starts and clears the zoom window', () => {
   // Back to the whole day.
   for (const key of ['Escape', 'Delete', 'Backspace']) assert.deepEqual(zoomKey(set, key), WHOLE_DAY);
   assert.equal(zoomKey(set, 'Enter'), undefined);
+});
+
+test('a drag across the strips: the minute under it in the zoom, snapped and at least 30 minutes', () => {
+  const z = (from, to) => ({ from, to });
+  assert.equal(stripMinute(300, 1440, WHOLE_DAY), 300);
+  assert.equal(stripMinute(360, 720, z(600, 720)), 660);
+  assert.equal(stripMinute(-40, 720, z(600, 720)), 600, 'kept inside the zoom');
+  assert.equal(stripMinute(900, 720, z(600, 720)), 720);
+  // Snapped to 5 minutes, whichever way it went.
+  assert.deepEqual(stripSelection(362, 433), z(360, 435));
+  assert.deepEqual(stripSelection(433, 362), z(360, 435));
+  // Under 30 minutes it grows the way the drag went, inside the day.
+  assert.deepEqual(stripSelection(600, 610), z(600, 630));
+  assert.deepEqual(stripSelection(600, 590), z(570, 600));
+  assert.deepEqual(stripSelection(1435, 1440), z(1410, 1440));
+  assert.deepEqual(stripSelection(5, 0), z(0, 30));
+});
+
+test('the selection as drawn: its place on the zoomed strip, cut to it, and its times', () => {
+  const hass = HASS;
+  assert.deepEqual(selectionView({ from: 360, to: 435 }, WHOLE_DAY, hass), {
+    left: '25.00%',
+    width: '5.21%',
+    centre: '27.60%',
+    label: '6 – 7:15 AM · 1 h 15 m',
+  });
+  // Grown past the shown window: cut to the strip.
+  const view = selectionView({ from: 570, to: 600 }, { from: 580, to: 640 }, hass);
+  assert.deepEqual([view.left, view.width], ['0.00%', '33.33%']);
+  assert.equal(selectionView({ from: 1380, to: 1440 }, WHOLE_DAY, hass).label, '11 PM – 12 AM · 1 h');
 });
 
 // The episode window

@@ -1,4 +1,4 @@
-// The load shedding history window's markup, in two parts the card writes separately, so a minute's re-render of the
+// The heating history window's markup, in two parts the card writes separately, so a minute's re-render of the
 // data never touches the range controls (or a date input being typed in): detailsControls() is the header, the range
 // presets and arrows and the custom range panel; detailsContent() is the loading or error message, or the notice, the
 // totals (or the empty state), By day (the summary sentence, the Show menu, the legend, the time axis, a strip per day
@@ -75,13 +75,13 @@ const customPanel = (custom, draft) => html`
     </div>
   </div>`;
 
-// The header has no Load shedding badge: its title already says load shedding (the dashboard card keeps it).
+// The header has no Load shedding badge (the dashboard card keeps it); the tiles and the episode list are about it.
 export function detailsControls({ name, view, draft }) {
   return html`
     <div class="top">
       <div class="head">
         <div class="titles">
-          <h2 class="title" id="history-title">Gas load shedding</h2>
+          <h2 class="title" id="history-title">Heating history</h2>
           <div class="device" title="${name}">${name}</div>
         </div>
         <button type="button" class="close-button" data-close data-key="close" aria-label="Close">
@@ -182,6 +182,19 @@ const windowSelect = (menu, open, temperature) => html`
     </div>
   </div>`;
 
+// A drag across the strips, from selectionView(): the selected window shaded on every strip, and on the strip pressed
+// its times in a label above it (the card writes it into the pointer's boxes, in place of the pointer).
+export const selectLayer = (selection, hot) => html`
+  <span class="point-clip"><span class="selection-band" style="left: ${selection.left}; width: ${
+    selection.width
+  }"></span></span>
+  ${
+    hot &&
+    html`<span class="selection-label" style="left: clamp(var(--selection-edge), ${
+      selection.centre
+    }, calc(100% - var(--selection-edge)))">${selection.label}</span>`
+  }`;
+
 // The waiting key's words are one flex item, so its narrow-only part joins them without the keys' gap.
 const legend = (days) => html`
   <div class="legend">
@@ -239,8 +252,8 @@ const miniBar = (kind) => (b) =>
 const zoomBar = ({ zoom, mini }) => html`
   <div class="zoom">
     <div class="zoom-head">
-      <div class="zoom-hint"><span class="zoom-word">Zoom</span><span class="zoom-more"> · drag the ends to resize, the
-        middle to move</span></div>
+      <div class="zoom-hint"><span class="zoom-word">Zoom</span><span class="zoom-more"> · drag across the days, or the
+        bar's ends and middle</span></div>
       <div class="zoom-label">${zoom.label}</div>
     </div>
     <div class="gutter">
@@ -307,7 +320,7 @@ const episodeList = (view, showAll) => {
     <section class="episode-list" aria-labelledby="episodes-title">
       <div class="list-head">
         <div class="list-title">
-          <h3 class="section-title" id="episodes-title">Episodes</h3>
+          <h3 class="section-title" id="episodes-title">Load shedding episodes</h3>
           ${
             view.zoom.zoomed &&
             html`<button type="button" class="zoom-chip" data-clear-zoom data-key="clear-zoom"

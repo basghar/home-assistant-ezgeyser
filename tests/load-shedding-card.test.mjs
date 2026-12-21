@@ -288,9 +288,10 @@ test('registers the element and its card picker entry', () => {
     window.customCards.find((c) => c.type === 'ezgeyser-load-shedding-card'),
     {
       type: 'ezgeyser-load-shedding-card',
-      name: 'ezGeyser load shedding',
-      description: 'Gas load shedding of one geyser over the last 3 days.',
-      documentationURL: 'https://github.com/basghar/home-assistant-ezgeyser#gas-load-shedding-card',
+      name: 'ezGeyser heating history',
+      description:
+        'Heating, schedules, tank temperature and gas load shedding of one geyser over the last 3 days.',
+      documentationURL: 'https://github.com/basghar/home-assistant-ezgeyser#heating-history-card',
       preview: true,
     },
   );
@@ -351,7 +352,7 @@ test('loads the history once, then shows the header, badge, three day rows, axis
   ]);
   await flush();
   const html = t.html();
-  assert.match(html, /<h2 class="title">Gas load shedding<\/h2>/);
+  assert.match(html, /<h2 class="title">Heating history<\/h2>/);
   assert.match(html, />Ground Flr - Master bath</);
   // The amber badge stays on the card (an owner decision); the history window has none.
   assert.match(
@@ -620,7 +621,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   assert.deepEqual(t.calls[1].entity_ids, [...t.calls[0].entity_ids, MASTER.ids.top]);
   assert.match(t.content(), /<p class="window-message" role="status">Loading the history…<\/p>/);
   const controls = t.controls();
-  assert.match(controls, /<h2 class="title" id="history-title">Gas load shedding<\/h2>/);
+  assert.match(controls, /<h2 class="title" id="history-title">Heating history<\/h2>/);
   assert.match(controls, />Ground Flr - Master bath</);
   // The close button on the title row, and no Load shedding badge (the flag is on; the card itself keeps its badge).
   assert.match(
@@ -698,7 +699,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   // The zoom bar, on the whole day.
   assert.match(
     byDay,
-    /<div class="zoom"><div class="zoom-head"><div class="zoom-hint"><span class="zoom-word">Zoom<\/span><span class="zoom-more"> · drag the ends to resize, the middle to move<\/span><\/div><div class="zoom-label">Whole day<\/div><\/div><div class="gutter"><div class="zoom-bar" role="slider" tabindex="0" data-zoom-bar data-key="zoom-bar" aria-label="Time of day shown" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="0" aria-valuetext="Whole day">/,
+    /<div class="zoom"><div class="zoom-head"><div class="zoom-hint"><span class="zoom-word">Zoom<\/span><span class="zoom-more"> · drag across the days, or the bar's ends and middle<\/span><\/div><div class="zoom-label">Whole day<\/div><\/div><div class="gutter"><div class="zoom-bar" role="slider" tabindex="0" data-zoom-bar data-key="zoom-bar" aria-label="Time of day shown" aria-valuemin="0" aria-valuemax="1440" aria-valuenow="0" aria-valuetext="Whole day">/,
   );
   assert.match(byDay, /<span class="mini-schedule" style="left: [\d.]+%; width: [\d.]+%; opacity: [\d.]+"><\/span>/);
   assert.match(byDay, /<span class="mini-heat" style="left: [\d.]+%; opacity: [\d.]+"><\/span>/);
@@ -710,7 +711,7 @@ test('History opens the full-screen window on 7 days: loading, then the totals, 
   const list = content.split('<section class="episode-list" aria-labelledby="episodes-title">')[1];
   assert.match(
     list,
-    /^<div class="list-head"><div class="list-title"><h3 class="section-title" id="episodes-title">Episodes<\/h3><\/div><div class="list-note">Newest first<\/div><\/div><div class="episode-grid limited">/,
+    /^<div class="list-head"><div class="list-title"><h3 class="section-title" id="episodes-title">Load shedding episodes<\/h3><\/div><div class="list-note">Newest first<\/div><\/div><div class="episode-grid limited">/,
   );
   const rows = [
     ...list.matchAll(/<button type="button" class="episode-row" data-episode="(\d+)"[^>]*aria-haspopup="dialog">/g),
@@ -1105,7 +1106,7 @@ test('the Show menu: opens as a listbox of grouped windows, a pick zooms and clo
   );
   assert.match(
     content,
-    /<h3 class="section-title" id="episodes-title">Episodes<\/h3><button type="button" class="zoom-chip" data-clear-zoom data-key="clear-zoom" aria-label="Show episodes from the whole day">10 – 11:30 PM<svg class="zoom-chip-icon"[^>]*>.*?<\/svg><\/button><\/div><div class="list-note">1 of 4 · newest first<\/div>/,
+    /<h3 class="section-title" id="episodes-title">Load shedding episodes<\/h3><button type="button" class="zoom-chip" data-clear-zoom data-key="clear-zoom" aria-label="Show episodes from the whole day">10 – 11:30 PM<svg class="zoom-chip-icon"[^>]*>.*?<\/svg><\/button><\/div><div class="list-note">1 of 4 · newest first<\/div>/,
   );
   assert.equal(count(content, /class="episode-row"/g), 1);
   // The tiles stay the whole range's.
@@ -1324,8 +1325,8 @@ test('the layout follows the window width: the design page, narrow under 360 px;
 
 // Pointer events over a strip: `key` the day, at `minutes` after midnight on a strip `width` px wide from x = 100.
 function pointing(listeners, width) {
-  return (type, key, minutes, more = {}) =>
-    listeners[type]({
+  return (type, key, minutes, more = {}) => {
+    const event = {
       type,
       pointerId: 4,
       pointerType: 'mouse',
@@ -1338,8 +1339,14 @@ function pointing(listeners, width) {
             : null,
       },
       relatedTarget: null,
+      preventDefault() {
+        this.prevented = true;
+      },
       ...more,
-    });
+    };
+    listeners[type](event);
+    return event;
+  };
 }
 const popupOf = (box) => /<div class="point-popup[^"]*" role="tooltip"[^>]*>(.*)<\/div>$/.exec(box.html)?.[1];
 // The text as it reads: an element starts a new word; its end does not, so 'started</span>, ' reads 'started, '.
@@ -1613,6 +1620,80 @@ test('pointing in the history window: to the minute, never on the zoom bar, gone
       .join(''),
     '',
   );
+});
+
+test('dragging across the history strips selects part of the day; release zooms to it, Escape cancels', async () => {
+  const t = await openWindow();
+  await flush();
+  // A strip 1440 px wide: a pixel is a minute.
+  const point = pointing(t.card.window.listeners, 1440);
+  const boxes = () => t.card.content.boxes;
+  const all = () =>
+    Object.values(boxes())
+      .map((b) => b.html)
+      .join('');
+  const zoom = () => zoomOf(t.content());
+  // A press that moves less than 4 px stays a hover, and the pointer is drawn as before.
+  const down = point('pointerdown', MON, 600);
+  assert.equal(down.prevented, true, 'no text selection while dragging');
+  point('pointermove', MON, 603);
+  assert.match(all(), /point-popup/);
+  assert.equal(t.card.window.captured, null);
+  point('pointerup', MON, 603);
+  assert.deepEqual(zoom(), [0, 1440]);
+  // Past 4 px the window captures the pointer and every strip shades the selection, snapped to 5 minutes, with its
+  // times above the pressed strip only; the pointer goes.
+  point('pointerdown', MON, 362);
+  point('pointermove', MON, 400);
+  assert.equal(t.card.window.captured, 4);
+  assert.doesNotMatch(all(), /point-popup/);
+  assert.equal(count(all(), /class="selection-band" style="left: 25\.00%; width: 2\.78%"/g), 4);
+  assert.equal(count(all(), /class="selection-label"/g), 1);
+  assert.match(boxes()[MON].html, /class="selection-label"[^>]*>6 – 6:40 AM · 40 min<\/span>/);
+  // Backwards past the press, and off the strip (the captured pointer has no strip under it): still the drag's.
+  const writes = boxes()[MON].writes;
+  point('pointermove', MON, 401);
+  assert.equal(boxes()[MON].writes, writes, 'redrawn only when the snapped window changes');
+  point('pointermove', null, 241);
+  assert.match(boxes()[MON].html, />4 – 6 AM · 2 h<\/span>/);
+  // Shorter than 30 minutes grows the way the drag went.
+  point('pointermove', null, 350);
+  assert.match(boxes()[MON].html, />5:30 – 6 AM · 30 min<\/span>/);
+  // Release: zoomed to the selection; the capture and the shading go.
+  point('pointermove', null, 241);
+  point('pointerup', null, 241);
+  assert.deepEqual(zoom(), [240, 360]);
+  assert.equal(t.card.window.captured, null);
+  assert.doesNotMatch(all(), /selection-band/);
+  // In the zoom the strip shows 2 hours: 1440 px from 4 AM, so 6 px a minute.
+  point('pointerdown', MON, (30 / 120) * 1440);
+  point('pointermove', MON, (90 / 120) * 1440);
+  assert.match(boxes()[MON].html, />4:30 – 5:30 AM · 1 h<\/span>/);
+  // Escape cancels it, without closing the window; release then does nothing.
+  const escape = { key: 'Escape', prevented: false, preventDefault: () => (escape.prevented = true), target: {} };
+  t.card.window.listeners.keydown(escape);
+  assert.equal(escape.prevented, true);
+  assert.doesNotMatch(all(), /selection-band/);
+  assert.equal(t.card.window.captured, null);
+  point('pointerup', MON, (90 / 120) * 1440);
+  assert.deepEqual(zoom(), [240, 360]);
+  // A cancelled pointer drops a selection too.
+  point('pointerdown', MON, 0);
+  point('pointermove', MON, 720);
+  point('pointercancel', MON, 720);
+  assert.deepEqual(zoom(), [240, 360]);
+  assert.doesNotMatch(all(), /selection-band/);
+  // A finger keeps pressing and sliding for the pointer; another button selects nothing.
+  point('pointerdown', MON, 0, { pointerType: 'touch' });
+  point('pointermove', MON, 720, { pointerType: 'touch' });
+  assert.doesNotMatch(all(), /selection-band/);
+  assert.match(all(), /point-popup/);
+  point('pointerup', MON, 720, { pointerType: 'touch' });
+  point('pointerdown', MON, 0, { button: 2 });
+  point('pointermove', MON, 720, { button: 2 });
+  assert.doesNotMatch(all(), /selection-band/);
+  point('pointerup', MON, 720, { button: 2 });
+  assert.deepEqual(zoom(), [240, 360]);
 });
 
 test('a finger on the card: the pop-up above it with room for the fingertip, or beside it; never below', async () => {
