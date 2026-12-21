@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.5 (2026-12-21)
+
+- Tap **Swings** on the overview card to see each tank sensor’s three largest temperature swings in the last
+  24 hours. The report opens on the sensor with the largest swing and shows incident counts and rejected readings.
+- Expand an incident to see the temperature sequence, timing, filter decision, display changes and any burner or
+  element changes. The card uses the existing variation sensors and needs no dashboard configuration changes.
+
 ## 0.10.4 (2026-12-21)
 
 - History window: dragging across the day strips or on the zoom bar no longer snaps to 5 minutes, and there is no
